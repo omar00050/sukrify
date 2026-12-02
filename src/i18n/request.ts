@@ -1,11 +1,16 @@
 import { getRequestConfig } from "next-intl/server";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { isAppLocale } from "@/lib/dates";
 
 export default getRequestConfig(async () => {
-  const cookieStore = await cookies();
+  const [cookieStore, requestHeaders] = await Promise.all([cookies(), headers()]);
+  const requestedLocale = requestHeaders.get("x-sokra-locale");
   const cookieLocale = cookieStore.get("sokra_locale")?.value;
-  const locale = isAppLocale(cookieLocale) ? cookieLocale : "ar";
+  const locale = isAppLocale(requestedLocale)
+    ? requestedLocale
+    : isAppLocale(cookieLocale)
+      ? cookieLocale
+      : "ar";
   return {
     locale,
     timeZone: "UTC",

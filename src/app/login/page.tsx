@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { getTranslations } from "next-intl/server";
+import { getLocale } from "next-intl/server";
 import { auth } from "@/lib/auth";
 import { AuthForm } from "@/components/auth/auth-form";
+import { buildPageMetadata } from "@/lib/seo";
+import type { AppLocale } from "@/lib/dates";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations("Auth");
-  return { title: t("signInTitle"), robots: { index: false, follow: false } };
+  const locale = (await getLocale()) as AppLocale;
+  return buildPageMetadata({ page: "login", locale });
 }
 
 export default async function LoginPage() {

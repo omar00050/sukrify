@@ -1,0 +1,25 @@
+Sokra — Copyright 2026 DevXor Team (https://www.devxor.team). Developed by Omar Farghaly (https://farghaly.dev).
+
+This product includes the following third-party software and assets:
+
+- Tesseract.js and its WebAssembly core — Apache License 2.0.
+  https://github.com/naptha/tesseract.js
+  License files are retained under public/tesseract/.
+
+- Tesseract `eng` and seven-segment `ssd` traineddata models — Apache License 2.0.
+  Sources: https://github.com/tesseract-ocr/tessdata and https://github.com/Shreeshrii/tessdata_ssd
+  License files are retained under public/traineddata/.
+
+- IBM Plex Sans Arabic — Copyright IBM Corp., SIL Open Font License 1.1.
+  https://github.com/IBM/plex
+  License files are retained under public/fonts/.
+
+- Inter — Copyright The Inter Project Authors, SIL Open Font License 1.1.
+  https://github.com/rsms/inter
+  License files are retained under public/fonts/.
+
+- GeoLite2 data — created by MaxMind, available from https://www.maxmind.com, licensed under CC BY-SA 4.0.
+  Accessed offline through the geoip-lite package.
+
+- geoip-lite — Apache License 2.0.
+  https://github.com/geoip-lite/node-geoip

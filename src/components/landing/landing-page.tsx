@@ -4,14 +4,16 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import {
   ArrowLeft,
+  BookOpen,
   Camera,
   Check,
   Cloud,
   Images,
   LineChart,
   LockKeyhole,
-  ShieldCheck,
+  Scale,
   Share2,
+  ShieldCheck,
   Smartphone,
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
@@ -350,6 +352,45 @@ export function LandingPage() {
             <div className="mt-4 flex items-center gap-2 text-[10px] text-muted-foreground/75">
               <LockKeyhole className="h-3.5 w-3.5" />
               <span>{t("sources")}</span>
+            </div>
+          </div>
+        </Reveal>
+      </section>
+
+      <section className="container pb-6 pt-4 sm:pb-10">
+        <Reveal>
+          <div className="rounded-2xl border border-border/70 bg-card/70 p-5 shadow-sm sm:p-6">
+            <div className="sm:flex sm:items-end sm:justify-between sm:gap-6">
+              <div>
+                <h2 className="text-lg font-semibold tracking-tight sm:text-xl">
+                  {t("contentTitle")}
+                </h2>
+                <p className="mt-1.5 text-[12px] leading-6 text-muted-foreground">
+                  {t("contentDesc")}
+                </p>
+              </div>
+              <div className="mt-4 grid gap-2 sm:mt-0 sm:grid-cols-3">
+                {[
+                  { href: "/about", label: t("aboutLink"), icon: BookOpen },
+                  { href: "/terms", label: t("termsLink"), icon: Scale },
+                  { href: "/privacy", label: t("privacyLink"), icon: ShieldCheck },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className="group inline-flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-3 py-2.5 text-[12px] font-medium text-foreground transition-colors hover:border-primary/25 hover:text-primary"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Icon className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        {item.label}
+                      </span>
+                      <ArrowLeft className="h-3 w-3 text-muted-foreground transition-transform group-hover:-translate-x-0.5 rtl:rotate-180 rtl:group-hover:translate-x-0.5" aria-hidden="true" />
+                    </Link>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </Reveal>

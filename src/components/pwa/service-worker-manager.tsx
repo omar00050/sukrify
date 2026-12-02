@@ -3,11 +3,16 @@
 import { useEffect, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
+import { consumeScheduledPageCacheClear } from "@/lib/client-cache";
 
 export function ServiceWorkerManager() {
   const t = useTranslations("Pwa");
   const reloadOnControllerChange = useRef(false);
   const updateToastShown = useRef(false);
+
+  useEffect(() => {
+    void consumeScheduledPageCacheClear();
+  }, []);
 
   useEffect(() => {
     if (process.env.NODE_ENV !== "production") return;

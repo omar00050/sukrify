@@ -49,8 +49,17 @@ The interface is Arabic-first with full RTL support, and ships in English as wel
 - **Installable PWA**
   - Manifest, maskable icons, apple-touch icon, and a generated service worker.
   - Install button and dismissible dashboard banner, with the iOS Safari Share → Add to Home Screen sheet as fallback.
-  - Offline local mode and offline OCR through a precached app shell, fonts, Tesseract worker/WASM, and `ssd`/`eng` models.
+  - Offline public pages and OCR assets: the Tesseract worker/models are precached, while profile, batch, and other user-data pages are deliberately never cached.
   - “New version available” toast when an updated service worker is waiting.
+- **SEO and public content**
+  - Per-page canonical URLs, Arabic/English hreflang, Open Graph/Twitter images generated with `next/og`, JSON-LD, sitemap, and robots rules.
+  - Arabic and English About, Terms of Use, and Privacy Policy pages.
+  - Patient profiles are always `noindex, nofollow` and excluded from the sitemap, even when public.
+- **Account data rights**
+  - Full JSON or CSV export and permanent account deletion from account settings, with password confirmation.
+- **First-party visitor analytics**
+  - Anonymous, server-side page counts with UTM attribution, salted IP hashes, offline GeoIP country lookup, and an admin-only dashboard protected by `ADMIN_EMAILS`.
+  - No third-party analytics scripts, advertising trackers, or raw IP storage.
 - **PDF reports**
   - Arabic RTL and English, embedded IBM Plex Sans Arabic.
   - Logo, display name, selected period, generation date, stats, TIR breakdown, chart image, and complete paginated readings table.
@@ -72,6 +81,7 @@ The interface is Arabic-first with full RTL support, and ships in English as wel
 - Framer Motion, Recharts, next-intl, next-themes
 - Tesseract.js 7 with self-hosted `ssd` + `eng` models
 - `@react-pdf/renderer`, `qrcode`, date-fns + `date-fns-tz`, Zod
+- `geoip-lite` for offline country lookup in first-party analytics
 - PWA via a generated service worker (no runtime dependency), esbuild for the compiled server
 
 ## Project structure
@@ -80,6 +90,8 @@ The interface is Arabic-first with full RTL support, and ships in English as wel
 sokra/
 ├── server.ts                     # Next.js + Socket.io custom server
 ├── ecosystem.config.cjs          # PM2 configuration
+├── LICENSE                       # Apache License 2.0
+├── NOTICE                        # Copyright and third-party attributions
 ├── deploy/
 │   ├── nginx.sokra.conf.example
 │   └── backup-sokra.sh
@@ -100,19 +112,24 @@ sokra/
 │   ├── copy-tesseract.mjs
 │   ├── build-server.mjs          # bundles server.ts → dist-server/server.cjs
 │   ├── sw-template.js            # service-worker source template
+│   ├── sw-policy.mjs             # safe navigation allowlist
 │   └── build-sw.mjs              # hashes build assets → public/sw.js
 └── src/
-    ├── app/                      # pages and API route handlers
-    ├── components/               # UI, profile, charts, batch, OCR, PDF UI
+    ├── app/                      # pages, sitemap/robots/OG, API route handlers
+    ├── components/               # UI, content, admin, profile, OCR, PDF UI
+    ├── content/                  # Arabic/English page and legal copy
     ├── hooks/
     ├── i18n/                     # ar/en messages + next-intl request config
     ├── lib/
     │   ├── data/                 # DataRepository + local/remote implementations
     │   ├── ocr/                  # ReadingExtractor, parser, canvas, Tesseract
     │   ├── pdf/                  # RTL report document + chart image generator
+    │   ├── analytics*.ts         # first-party tracking, hashing, UA parsing
     │   ├── auth.ts
+    │   ├── seo.ts
     │   ├── glucose.ts
     │   └── validation.ts
+    ├── proxy.ts                  # ?lang=ar/en locale rendering and cookie
     └── types/
 ```
 
@@ -143,7 +160,11 @@ AUTH_URL="http://localhost:3000"
 NEXT_PUBLIC_APP_URL="http://localhost:3000"
 PORT=3000
 HOSTNAME="0.0.0.0"
+ANALYTICS_SALT="<openssl rand -hex 32>"
+ADMIN_EMAILS="you@example.com"
 ```
+
+Generate the analytics salt with `openssl rand -hex 32`. Analytics is disabled (with a server warning) if `ANALYTICS_SALT` is missing, so raw IPs are never stored as a fallback.
 
 `DATABASE_URL` is relative to the Prisma schema in development, so `file:./sokra.db` creates `prisma/sokra.db`. Prisma is configured through `prisma.config.ts`, which loads `.env`, sets the schema/migrations paths, reads `DATABASE_URL`, and runs `tsx prisma/seed.ts` for `prisma db seed`.
 
@@ -201,6 +222,8 @@ Key relations:
 - `Reading 1:n InsulinDose`
 - `InsulinType 1:n InsulinDose`
 
+`User` also stores optional first-touch signup attribution (`signupUtm*`) captured from the campaign cookie. `Visit` holds private first-party analytics records; it is not linked to patient readings.
+
 ## Timezones
 
 Every patient has an IANA timezone (default `Africa/Cairo`), editable in patient details/settings. Day grouping, 7/14/30/90-day presets, custom range boundaries, time-of-day averages, reading forms, OCR date/time interpretation, PDF dates, and chart axes all use that patient zone—not the server or viewer timezone. Existing patients migrate to `Africa/Cairo`. Use `date-fns-tz`/`Intl` for conversions; the OCR missing-year correction also evaluates “future” in the patient zone.
@@ -216,13 +239,48 @@ A public-profile viewer can enable “Notify me of new readings”. The preferen
 ## PWA, offline, and install
 
 - `src/app/manifest.ts` declares the app name **Sokra**, `start_url: "/dashboard"`, standalone display, Arabic-first metadata, 192/512 icons plus maskable 192/512 icons.
-- `scripts/build-sw.mjs` runs after `next build`, walks the hashed `.next/static` output, and writes `public/sw.js`. It precaches the app shell, `/_next/static`, fonts, icons, offline fallback, and the full Tesseract worker/WASM/`ssd`/`eng` assets. Do not hand-edit `public/sw.js`.
-- Navigations are network-first, then a cached page, `/dashboard` shell, and `public/offline.html`; static assets are cache-first. `/api`, `/socket.io`, `/__internal`, and RSC payloads are never cached. Profile/reading data is fetched at runtime and is not placed in the service-worker cache.
-- Local data stays in `localStorage`, so local mode and batch OCR still work offline. Verified with the network fully disabled: cached batch screen loaded and Tesseract returned the expected `518` reading.
+- `scripts/build-sw.mjs` runs after `next build`, walks the hashed `.next/static` output, and writes `public/sw.js`. It precaches `/_next/static`, fonts, icons, offline fallback, and the full Tesseract worker/WASM/`ssd`/`eng` assets. Do not hand-edit `public/sw.js`.
+- Navigation responses are network-first and cached only for the explicit allowlist `/`, `/about`, `/terms`, `/privacy`, and an empty `/dashboard` shell (with at most a `lang` query). `/profile/*`, `/admin/*`, `/settings`, `/contribute/*`, `/login`, `/signup`, any other query-bearing dashboard page, and RSC payloads are never cached. `/api`, `/socket.io`, `/__internal`, and the manifest are excluded.
+- The `/dashboard` install shell is fetched with `credentials: "omit"`, so the cached shell never contains a signed-in user's data.
+- On logout and account deletion, the client posts `CLEAR_PAGE_CACHES` to the worker and also deletes every `sokra-pages-*` cache directly. The worker version includes the build ID and timestamp, so each build replaces old page caches.
+- Static assets, fonts, icons, and the Tesseract worker/WASM/models are precached, so OCR continues to work offline in an OCR tab that is already open. The profile and batch HTML itself is never stored, so those pages cannot be reopened from the cache while offline.
 - The header install button and dashboard banner use `beforeinstallprompt` on Chromium; iOS Safari gets a Share → Add to Home Screen sheet. Both hide in standalone mode or after the banner is dismissed (`localStorage`). A waiting service worker triggers a “new version available” toast with a refresh action.
-- `/sw.js` is served with `Cache-Control: public, max-age=0, must-revalidate` and `Service-Worker-Allowed: /` from `next.config.ts`.
+- `/sw.js` and `/manifest.webmanifest` are served with `Cache-Control: no-cache, no-store, must-revalidate` from `next.config.ts`; `/sw.js` also allows scope `/`.
 - **HTTPS is required** for service-worker registration, installability, camera, and notifications on a VPS (Nginx + Certbot below). `localhost` is the development exception.
 - Lighthouse 11.7.1 (`npx lighthouse@11.7.1 <url> --only-categories=pwa`) reports **PWA 1.0**, including installable manifest, maskable icon, viewport, and content-width checks.
+
+## SEO, locale URLs, and public content
+
+- All canonical, Open Graph, sitemap, robots, and JSON-LD URLs derive from `NEXT_PUBLIC_APP_URL`; there is no production domain in the source.
+- Arabic is the default at clean URLs. `?lang=en` (or `?lang=ar`) is honored by `src/proxy.ts` and produces a server-rendered English document with `lang="en" dir="ltr"`; it also persists the language cookie.
+- Each public page has a unique title (rendered as `%s | Sokra`), description, keywords, self-canonical, and Arabic/English/`x-default` hreflang alternates. Login and signup are included because they are public; dashboard, profiles, admin, and settings are excluded.
+- `src/app/og/route.tsx` generates a 1200×630 Open Graph image for every public page and language with `next/og`, the Sokra mark, and brand colors. Metadata points social cards at the correct localized image.
+- Root layout outputs JSON-LD for the DevXor Team Organization, the Sokra WebSite, and a free `HealthApplication` WebApplication (`price: 0`, `isAccessibleForFree: true`).
+- `/sitemap.xml` includes landing, about, terms, privacy, login, and signup in both languages with `lastModified` and hreflang alternates. `/robots.txt` points to it and disallows `/api/`, `/dashboard`, `/profile/`, `/admin/`, `/settings`, `/contribute/`, and `/__internal/`.
+- `/profile/[id]` always emits `noindex, nofollow, noarchive` metadata and an `X-Robots-Tag` header, even for public profiles. It is never added to the sitemap.
+- About, Terms, and Privacy are linked in the footer and on the landing page. Terms and Privacy include an in-page table of contents; each page has a single `h1` and semantic section headings.
+- Verified on the production build with Lighthouse 11.7.1: **SEO 1.0** for the English About page and **PWA 1.0** for the dashboard.
+
+## Account settings and data rights
+
+`/settings` is available from the account menu. It offers:
+
+- **Export JSON** — account details plus all patients, insulin types, readings, and doses (password hash excluded).
+- **Export CSV** — a spreadsheet-friendly reading export (UTF-8 BOM, formula-injection protection) including patient metadata, insulin types, notes, and doses.
+- **Delete account** — requires the account email and password, then permanently deletes the user and cascaded patient/reading/insulin data. Browser page caches are cleared before sign-out.
+
+The Privacy Policy links to this page and describes the exact three purposes of account data.
+
+## First-party visitor analytics
+
+This feature is intentionally self-contained and does not load any third-party script.
+
+- A small `PageViewTracker` calls `POST /api/track` once per client page view. The API skips bots, prefetch/prerender requests, APIs, static assets, and admin pages. Profile routes are reduced to `/profile`; the patient ID never reaches the database or the admin UI.
+- Each visit stores path, locale, external referrer (host + path), UTM fields, a salted SHA-256 IP hash, country from offline `geoip-lite`, device/browser/OS, a first-party visit-session ID, and signed-in status. Raw IPs and user agents are not stored.
+- UTM values are captured into a first-party, `HttpOnly` campaign cookie and attached to later visits in that attribution session and to new accounts (`User.signupUtm*`).
+- `/admin/analytics` is accessible only to emails in `ADMIN_EMAILS`; all other users receive a 404. It shows visits, unique visitors, sessions, signups, a daily trend chart, top sources/campaigns/referrers/pages/countries/devices, and signups by campaign with date filters.
+- `server.ts` deletes visit rows older than 12 months once at startup and then every 24 hours.
+- Set `ANALYTICS_SALT` (secret) and `ADMIN_EMAILS` (comma-separated); if the salt is missing, tracking is skipped rather than storing unsalted hashes.
 
 ## Attribution footer
 
@@ -319,10 +377,14 @@ AUTH_URL="https://sokra.example.com"
 NEXT_PUBLIC_APP_URL="https://sokra.example.com"
 PORT=3000
 HOSTNAME="127.0.0.1"
+ANALYTICS_SALT="<a different openssl rand -hex 32 secret>"
+ADMIN_EMAILS="owner@example.com"
 ```
 
 - `DATABASE_URL` is absolute and outside the build directory.
 - `NEXT_PUBLIC_APP_URL` is used at build time for metadata; set it before `npm run build`.
+- `ANALYTICS_SALT` must be a new secret; changing it resets the ability to correlate hashed visitors across the change.
+- `ADMIN_EMAILS` is a comma-separated allowlist for `/admin/analytics`. Leave it empty to disable admin analytics access entirely.
 - Binding to `127.0.0.1` keeps Node behind Nginx. Do not expose port 3000.
 - Change the demo password or skip seeding in production.
 
@@ -449,24 +511,33 @@ Each build regenerates `dist-server/server.cjs` and `public/sw.js`; PM2 restarts
 
 #### Upgrading from an earlier Sokra release
 
-This release adds three migrations:
+This release adds four migrations:
 
 - `20261202145725_insulin_type_archive` — adds `InsulinType.archived` and changes `InsulinDose` to `onDelete: Restrict`.
 - `20261202152929_patient_uuid_ids` — rewrites existing patient IDs to UUID v4 and updates readings/insulin types. **Previously shared `/profile/<id>` URLs will stop working**; open each profile and regenerate its share link/QR after upgrading.
 - `20261202153710_patient_timezone` — adds `Patient.timezone` with default `Africa/Cairo`.
+- `20261202165543_analytics_and_signup_attribution` — adds the `Visit` analytics table and `User.signupUtm*` attribution columns.
 
-Apply them with `npx prisma migrate deploy` (ideally after a backup), then `npm ci`, `npm run build`, and `pm2 restart sokra --update-env`. No manual SQL is needed. Local browser data is migrated on read (missing timezone defaults to `Africa/Cairo`, missing archive flag to `false`).
+Apply them with `npx prisma migrate deploy` (ideally after a backup), then `npm ci`, `npm run build`, and `pm2 restart sokra --update-env`. No manual SQL is needed. Existing users have no signup attribution; local browser data is migrated on read (missing timezone defaults to `Africa/Cairo`, missing archive flag to `false`).
+
+Add `ANALYTICS_SALT` and `ADMIN_EMAILS` to the production `.env` before restarting. `NEXT_PUBLIC_APP_URL` must be the real HTTPS origin before the build so canonical URLs, sitemap entries, and Open Graph images are correct.
 
 ### Production checklist
 
 - [ ] `.env` has a new `AUTH_SECRET`, correct `AUTH_URL`, and `NEXT_PUBLIC_APP_URL`
 - [ ] `DATABASE_URL` points outside the build directory and the file is writable by `sokra`
+- [ ] `ANALYTICS_SALT` is a fresh secret and `ADMIN_EMAILS` contains only intended admins
 - [ ] Nginx proxies WebSocket upgrades on `/socket.io/` and blocks `/__internal/broadcast`
 - [ ] HTTPS is active and the camera works in a mobile browser
 - [ ] App installs over HTTPS; installed mode hides the install button/banner
-- [ ] With the network disabled, a cached local profile/batch OCR still works
+- [ ] With the network disabled, cached public pages load; OCR still works in an already-open local batch tab
+- [ ] Profile and batch pages are absent from the service-worker page cache
 - [ ] A public viewer can enable notifications and receives a new-reading notification
 - [ ] Footer attribution and PDF footer links are visible in Arabic and English
+- [ ] `/sitemap.xml`, `/robots.txt`, `?lang=en`, and an OG image return 200 from the public origin
+- [ ] A public profile response contains `X-Robots-Tag: noindex` and is absent from the sitemap
+- [ ] Account export JSON/CSV works; a test account can be deleted with its password
+- [ ] The admin analytics page loads for `ADMIN_EMAILS` and returns 404 for other accounts
 - [ ] Demo seed was skipped, or the demo password was changed
 - [ ] Backup cron ran once and a test restore was verified
 - [ ] `curl /api/health` returns `{"status":"ok"}`
@@ -479,12 +550,15 @@ npm run typecheck
 npm test
 npm run build
 curl http://127.0.0.1:3000/api/health
+curl -s http://127.0.0.1:3000/sitemap.xml
+curl -s http://127.0.0.1:3000/robots.txt
+curl -s "http://127.0.0.1:3000/about?lang=en" | grep '<html'
 npx --yes lighthouse@11.7.1 http://localhost:3000/dashboard --only-categories=pwa
 ```
 
 Manual smoke test after deployment:
 
-1. Open the landing page in Arabic; switch to English and back.
+1. Open the landing page in Arabic; switch to English and back, then open `/about?lang=en` directly.
 2. Use `/dashboard` without an account to create a local profile and reading.
 3. Create an account, migrate the local data, and verify the duplicate/skip summary.
 4. Create a reading; open a second browser as a visitor; confirm the live toast/badge.
@@ -492,8 +566,19 @@ Manual smoke test after deployment:
 6. Open the share dialog, copy the URL, download the QR.
 7. Generate both Arabic and English PDFs and confirm the timezone and footer on each page.
 8. Capture/upload a meter photo, confirm the crop, and verify the editable OCR row before saving.
-9. Install the app, go offline, reload a cached local batch page, and run OCR once more.
+9. Install the app, open a local batch tab, go offline, and confirm OCR still runs in that open tab; then confirm a profile/batch page cannot be reopened from the cache.
 10. Toggle the profile private and confirm the viewer is moved to the private page.
+11. Visit a UTM link, create a test account, and confirm the campaign appears in `/admin/analytics`.
+12. Export the test account to JSON and CSV, then delete it from account settings.
+13. Log out and verify `sokra-pages-*` caches are gone; confirm no profile page was cached before logout.
+
+## License
+
+Sokra is licensed under the **Apache License 2.0**. See [`LICENSE`](LICENSE) for the full text and [`NOTICE`](NOTICE) for copyright and third-party attributions.
+
+Copyright 2026 DevXor Team (<https://www.devxor.team>). Developed by Omar Farghaly (<https://farghaly.dev>).
+
+The Apache 2.0 license does not grant rights to the Sokra name or logo; see the Terms of Use.
 
 ## Credits and licenses
 
@@ -501,6 +586,7 @@ Manual smoke test after deployment:
 - IBM Plex Sans Arabic and Inter fonts are SIL Open Font License 1.1; license files are under `public/fonts/`.
 - Tesseract.js and its WASM core are Apache-2.0; licenses are under `public/tesseract/`.
 - The `eng` and seven-segment `ssd` traineddata models are Apache-2.0; see `public/traineddata/` and `public/traineddata/LICENSE-*.txt`.
+- GeoLite2 data is created by MaxMind and licensed CC BY-SA 4.0; it is read offline through the Apache-2.0 `geoip-lite` package.
 - Range categories reference the American Diabetes Association Standards of Care and the International Consensus on Time in Range.
 
 ## Medical disclaimer

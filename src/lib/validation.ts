@@ -131,6 +131,17 @@ export const localeSchema = z.object({
   locale: z.enum(["ar", "en"]),
 });
 
+export const trackVisitSchema = z.object({
+  path: z.string().trim().min(1).max(512),
+  search: z.string().max(1024).optional().default(""),
+  referrer: z.string().max(1024).optional().default(""),
+  locale: z.enum(["ar", "en"]),
+});
+
+export const deleteAccountSchema = z.object({
+  password: z.string().min(1).max(72),
+});
+
 const migrationInsulinTypeSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().trim().min(1).max(60),

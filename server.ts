@@ -51,6 +51,20 @@ function readBody(request: IncomingMessage, limit = 512_000): Promise<string> {
 async function main() {
   await app.prepare();
 
+  let visitCleanupTimer: NodeJS.Timeout | null = null;
+
+  async function pruneOldVisits() {
+    const cutoff = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+    try {
+      const result = await prisma.visit.deleteMany({ where: { createdAt: { lt: cutoff } } });
+      if (result.count > 0) {
+        console.log(`[analytics] Removed ${result.count} visit records older than 12 months.`);
+      }
+    } catch (error) {
+      console.error("[analytics] Visit cleanup failed", error);
+    }
+  }
+
   let io: SocketIOServer;
 
   function broadcast(patientId: string, event: PatientEventInput) {
@@ -181,8 +195,13 @@ async function main() {
     console.log(`Sokra is listening on http://${hostname}:${port} (${dev ? "development" : "production"})`);
   });
 
+  void pruneOldVisits();
+  visitCleanupTimer = setInterval(() => void pruneOldVisits(), 24 * 60 * 60 * 1000);
+  visitCleanupTimer.unref();
+
   const shutdown = async (signal: string) => {
     console.log(`Received ${signal}, shutting down...`);
+    if (visitCleanupTimer) clearInterval(visitCleanupTimer);
     io.close();
     httpServer.close();
     await prisma.$disconnect();

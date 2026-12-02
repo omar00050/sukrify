@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { notificationPreferenceKey } from "@/hooks/use-reading-notifications";
 import { isIosDevice, isStandaloneMode } from "@/lib/pwa";
+import { CACHEABLE_NAVIGATIONS, isCacheableNavigation } from "../../../scripts/sw-policy.mjs";
+import { renderServiceWorker } from "../../../scripts/build-sw.mjs";
 
 describe("installability helpers", () => {
   it("detects iPhone/iPad and iPad desktop mode", () => {
@@ -25,18 +27,84 @@ describe("installability helpers", () => {
 describe("service worker cache policy", () => {
   const template = readFileSync(path.join(process.cwd(), "scripts", "sw-template.js"), "utf8");
   const generator = readFileSync(path.join(process.cwd(), "scripts", "build-sw.mjs"), "utf8");
+  const nextConfig = readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
 
   it("never caches API/auth/socket/RSC responses", () => {
     expect(template).toContain('url.pathname === "/api"');
     expect(template).toContain('url.pathname.startsWith("/api/")');
     expect(template).toContain('url.pathname.startsWith("/socket.io")');
     expect(template).toContain('url.searchParams.has("_rsc")');
+    expect(template).toContain('request.headers.get("RSC") === "1"');
   });
 
-  it("uses network-first navigations and caches the app shell/Tesseract assets", () => {
-    expect(template).toContain("// Pages are always network-first");
-    expect(template).toContain('const OFFLINE_URL = "/offline.html"');
+  it("caches only the explicit safe navigation allowlist", () => {
+    expect(CACHEABLE_NAVIGATIONS).toEqual([
+      "/",
+      "/about",
+      "/terms",
+      "/privacy",
+      "/dashboard",
+      "/offline.html",
+    ]);
+    expect(isCacheableNavigation(new URL("https://sokra.app/about"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sokra.app/about?lang=en"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sokra.app/dashboard"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sokra.app/dashboard?lang=en"))).toBe(true);
+  });
+
+  it("never stores /profile/*, /admin/*, /login, /signup, or dashboard pages with data", () => {
+    for (const pathname of [
+      "/profile",
+      "/profile/patient-id",
+      "/profile/patient-id/batch",
+      "/admin/analytics",
+      "/contribute",
+      "/login",
+      "/signup",
+      "/settings",
+    ]) {
+      expect(isCacheableNavigation(new URL(`https://sokra.app${pathname}`))).toBe(false);
+    }
+    expect(isCacheableNavigation(new URL("https://sokra.app/dashboard?patient=abc"))).toBe(false);
+    expect(isCacheableNavigation(new URL("https://sokra.app/dashboard?_rsc=1"))).toBe(false);
+    expect(template).toContain("mayContainUserData(url)");
+    expect(template).not.toContain("await cache.put(request, response.clone());\n            }\n            return response;\n          } catch {\n            const cached = await caches.match(request, { ignoreSearch: false });");
+  });
+
+  it("fetches the install shell without credentials and clears page caches", () => {
+    expect(template).toContain('credentials: "omit"');
+    expect(template).toContain('event.data.type === "CLEAR_PAGE_CACHES"');
+    expect(template).toContain('key.startsWith("sokra-pages-")');
+    expect(template).toContain("isCacheableNavigation(url) && !mayContainUserData(url)");
+  });
+
+  it("keeps Tesseract assets precached and version churn in the generator", () => {
     expect(generator).toContain('"/tesseract/worker.min.js"');
     expect(generator).toContain('"/traineddata/ssd.traineddata.gz"');
+    expect(generator).toContain("BUILD_ID");
+    expect(generator).toContain("Date.now()");
+  });
+
+  it("sets no-store headers for the worker and manifest", () => {
+    expect(nextConfig).toContain('source: "/sw.js"');
+    expect(nextConfig).toContain('source: "/manifest.webmanifest"');
+    expect(nextConfig).toContain('value: "no-cache, no-store, must-revalidate"');
+  });
+});
+
+describe("generated service worker", () => {
+  it("has no leftover __SOKRA_ placeholders", () => {
+    const template = readFileSync(path.join(process.cwd(), "scripts", "sw-template.js"), "utf8");
+    const rendered = renderServiceWorker(template, {
+      version: "test-build-123",
+      precache: ["/icons/icon-192.png", "/offline.html"],
+    });
+    expect(rendered).toContain("test-build-123");
+    expect(rendered).not.toContain("__SOKRA_");
+
+    const publicWorker = path.join(process.cwd(), "public", "sw.js");
+    if (existsSync(publicWorker)) {
+      expect(readFileSync(publicWorker, "utf8")).not.toContain("__SOKRA_");
+    }
   });
 });

@@ -8,14 +8,19 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(cuid())
-  email        String    @unique
-  passwordHash String
-  name         String?
-  locale       String    @default("ar")
-  patients     Patient[]
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id                String    @id @default(cuid())
+  email             String    @unique
+  passwordHash      String
+  name              String?
+  locale            String    @default("ar")
+  signupUtmSource   String?
+  signupUtmMedium   String?
+  signupUtmCampaign String?
+  signupUtmTerm     String?
+  signupUtmContent  String?
+  patients          Patient[]
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 }
 
 model Patient {
@@ -79,4 +84,30 @@ model InsulinDose {
 
   @@index([readingId])
   @@index([insulinTypeId])
+}
+
+model Visit {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  path        String
+  locale      String
+  referrer    String?
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  utmTerm     String?
+  utmContent  String?
+  ipHash      String
+  country     String?
+  deviceType  String
+  browser     String?
+  os          String?
+  sessionId   String
+  isLoggedIn  Boolean  @default(false)
+
+  @@index([createdAt])
+  @@index([path])
+  @@index([ipHash])
+  @@index([sessionId])
+  @@index([utmCampaign])
 }

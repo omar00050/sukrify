@@ -1,5 +1,6 @@
 import { getTranslations } from "next-intl/server";
 import { Heart } from "lucide-react";
+import Link from "next/link";
 import { LogoMark } from "@/components/brand/logo";
 
 export async function SiteFooter() {
@@ -18,6 +19,20 @@ export async function SiteFooter() {
           </div>
         </div>
         <div className="max-w-xl space-y-2 text-start sm:text-end">
+          <nav
+            aria-label={t("explore")}
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-medium text-muted-foreground sm:justify-end"
+          >
+            <Link href="/about" className="transition-colors hover:text-primary">
+              {t("about")}
+            </Link>
+            <Link href="/terms" className="transition-colors hover:text-primary">
+              {t("terms")}
+            </Link>
+            <Link href="/privacy" className="transition-colors hover:text-primary">
+              {t("privacyPolicy")}
+            </Link>
+          </nav>
           <p className="text-[11px] leading-5 text-muted-foreground">{t("disclaimer")}</p>
           <p className="text-[10px] leading-4 text-muted-foreground/75">{t("sources")}</p>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground/80">

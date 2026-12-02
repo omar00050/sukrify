@@ -1,27 +1,37 @@
 import type { Metadata, Viewport } from "next";
-import { getLocale, getMessages, getTranslations } from "next-intl/server";
+import { getLocale, getMessages } from "next-intl/server";
 import { Providers } from "@/components/providers";
 import { SiteHeader } from "@/components/layout/site-header";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { localeDirection, type AppLocale } from "@/lib/dates";
+import { seoFor } from "@/content/seo";
+import {
+  absoluteUrl,
+  getSiteUrl,
+  SITE_NAME,
+  structuredData,
+} from "@/lib/seo";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = (await getLocale()) as AppLocale;
-  const t = await getTranslations("Meta");
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+  const home = seoFor("home", locale);
+  const baseUrl = getSiteUrl();
 
   return {
-    metadataBase: new URL(baseUrl),
+    metadataBase: new URL(`${baseUrl}/`),
     title: {
-      default: t("title"),
-      template: "%s · Sokra",
+      default: SITE_NAME,
+      template: "%s | Sokra",
     },
-    description: t("description"),
-    applicationName: "Sokra",
+    description: home.description,
+    keywords: home.keywords,
+    applicationName: SITE_NAME,
+    category: "health",
+    creator: "DevXor Team",
     appleWebApp: {
       capable: true,
-      title: "Sokra",
+      title: SITE_NAME,
       statusBarStyle: "default",
     },
     manifest: "/manifest.webmanifest",
@@ -34,12 +44,25 @@ export async function generateMetadata(): Promise<Metadata> {
       apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
     },
     openGraph: {
-      title: t("title"),
-      description: t("description"),
-      siteName: "Sokra",
-      locale: locale === "ar" ? "ar_AR" : "en_US",
+      title: home.title,
+      description: home.description,
+      siteName: SITE_NAME,
+      locale: locale === "ar" ? "ar_EG" : "en_US",
       type: "website",
-      images: [{ url: "/icons/icon-512.png", width: 512, height: 512, alt: "Sokra" }],
+      images: [
+        {
+          url: absoluteUrl(`/og?page=home&lang=${locale}`),
+          width: 1200,
+          height: 630,
+          alt: `${home.title} | ${SITE_NAME}`,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${home.title} | ${SITE_NAME}`,
+      description: home.description,
+      images: [absoluteUrl(`/og?page=home&lang=${locale}`)],
     },
     robots: {
       index: true,
@@ -62,6 +85,7 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const locale = (await getLocale()) as AppLocale;
   const messages = await getMessages();
+  const jsonLd = JSON.stringify(structuredData()).replace(/</g, "\\u003c");
 
   return (
     <html
@@ -73,6 +97,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     >
       <head>
         <meta name="apple-mobile-web-app-capable" content="yes" />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: jsonLd }}
+        />
         <link
           rel="preload"
           href="/fonts/IBMPlexSansArabic-Regular.ttf"

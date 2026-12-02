@@ -3,7 +3,8 @@
 import { signOut, useSession } from "next-auth/react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { LayoutDashboard, LogOut } from "lucide-react";
+import { BarChart3, LayoutDashboard, LogOut, Settings2 } from "lucide-react";
+import { clearUserPageCaches, schedulePageCacheClearAfterNavigation } from "@/lib/client-cache";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -53,9 +54,27 @@ export function UserMenu() {
             {nav("dashboard")}
           </Link>
         </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/settings">
+            <Settings2 />
+            {nav("accountSettings")}
+          </Link>
+        </DropdownMenuItem>
+        {session.user.isAdmin ? (
+          <DropdownMenuItem asChild>
+            <Link href="/admin/analytics">
+              <BarChart3 />
+              {nav("analytics")}
+            </Link>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem
           onSelect={() => {
-            void signOut({ callbackUrl: "/" });
+            void (async () => {
+              schedulePageCacheClearAfterNavigation();
+              await clearUserPageCaches();
+              await signOut({ callbackUrl: "/" });
+            })();
           }}
           className="text-destructive focus:text-destructive"
         >

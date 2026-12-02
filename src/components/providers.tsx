@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspense } from "react";
 import { SessionProvider } from "next-auth/react";
 import { NextIntlClientProvider, type AbstractIntlMessages } from "next-intl";
 import { ThemeProvider, useTheme } from "next-themes";
@@ -7,6 +8,7 @@ import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { InstallProvider } from "@/components/pwa/install-provider";
 import { ServiceWorkerManager } from "@/components/pwa/service-worker-manager";
+import { PageViewTracker } from "@/components/analytics/page-view-tracker";
 import type { AppLocale } from "@/lib/dates";
 
 function ThemedToaster({ locale }: { locale: AppLocale }) {
@@ -45,6 +47,9 @@ export function Providers({
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <TooltipProvider delayDuration={220}>
             {children}
+            <Suspense fallback={null}>
+              <PageViewTracker />
+            </Suspense>
             <ThemedToaster locale={locale} />
             <ServiceWorkerManager />
           </TooltipProvider>

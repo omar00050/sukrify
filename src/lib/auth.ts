@@ -2,6 +2,7 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
+import { isAdminEmail } from "@/lib/admin";
 import { getClientIp, rateLimit } from "@/lib/rate-limit";
 import { loginSchema } from "@/lib/validation";
 
@@ -68,6 +69,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (session.user) {
         const userId = typeof token.userId === "string" ? token.userId : token.sub;
         session.user.id = userId ?? "";
+        session.user.isAdmin = isAdminEmail(session.user.email);
       }
       return session;
     },

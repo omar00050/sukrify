@@ -1,6 +1,8 @@
 import { access, readdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { CACHEABLE_NAVIGATIONS } from "./sw-policy.mjs";
 
 const root = process.cwd();
 const nextStatic = path.join(root, ".next", "static");
@@ -40,7 +42,6 @@ const publicAssets = [
   "/logo.svg",
   "/logo-mark.svg",
   "/offline.html",
-  "/manifest.webmanifest",
   "/fonts/IBMPlexSansArabic-Regular.ttf",
   "/fonts/IBMPlexSansArabic-Medium.ttf",
   "/fonts/IBMPlexSansArabic-SemiBold.ttf",
@@ -57,37 +58,56 @@ const publicAssets = [
   "/traineddata/ssd.traineddata.gz",
 ];
 
-const routeAssets = new Set(["/manifest.webmanifest"]);
-const missing = [];
-for (const asset of publicAssets) {
-  if (
-    !routeAssets.has(asset) &&
-    !(await exists(path.join(publicDir, asset.replace(/^\//, ""))))
-  ) {
-    missing.push(asset);
+export function renderServiceWorker(template, { version, precache }) {
+  const rendered = template
+    .replaceAll("__SOKRA_VERSION__", version)
+    .replaceAll("__SOKRA_PRECACHE__", JSON.stringify(precache, null, 2))
+    .replaceAll("__SOKRA_CACHEABLE_NAVIGATIONS__", JSON.stringify(CACHEABLE_NAVIGATIONS));
+  if (/__SOKRA_/.test(rendered)) {
+    throw new Error("Service worker template still contains __SOKRA_ placeholders");
   }
-}
-if (missing.length > 0) {
-  throw new Error(`Cannot build service worker; missing assets:\n${missing.join("\n")}`);
+  return rendered;
 }
 
-const staticFiles = (await walk(nextStatic))
-  .filter((file) => !file.endsWith(".map"))
-  .map((file) => `/${path.relative(path.join(root, ".next"), file).split(path.sep).join("/")}`)
-  .filter((url) => url.startsWith("/static/"));
+export async function buildServiceWorker() {
+  const missing = [];
+  for (const asset of publicAssets) {
+    if (!(await exists(path.join(publicDir, asset.replace(/^\//, ""))))) {
+      missing.push(asset);
+    }
+  }
+  if (missing.length > 0) {
+    throw new Error(`Cannot build service worker; missing assets:\n${missing.join("\n")}`);
+  }
 
-const precache = [...new Set([...publicAssets, ...staticFiles.map((url) => url.replace("/static/", "/_next/static/"))])];
-const buildId = await readFile(path.join(root, ".next", "BUILD_ID"), "utf8").catch(() => "");
-const version = `${buildId.trim() || "dev"}-${createHash("sha256")
-  .update(`${precache.length}:${await readFile(templatePath, "utf8")}`)
-  .update(String(Date.now()))
-  .digest("hex")
-  .slice(0, 10)}`;
+  const staticFiles = (await walk(nextStatic))
+    .filter((file) => !file.endsWith(".map"))
+    .map((file) => `/${path.relative(path.join(root, ".next"), file).split(path.sep).join("/")}`)
+    .filter((url) => url.startsWith("/static/"));
 
-const template = await readFile(templatePath, "utf8");
-const serviceWorker = template
-  .replace("__SOKRA_VERSION__", version)
-  .replace("__SOKRA_PRECACHE__", JSON.stringify(precache, null, 2));
+  const precache = [
+    ...new Set([
+      ...publicAssets,
+      ...staticFiles.map((url) => url.replace("/static/", "/_next/static/")),
+    ]),
+  ];
+  const buildId = await readFile(path.join(root, ".next", "BUILD_ID"), "utf8").catch(() => "");
+  const version = `${buildId.trim() || "dev"}-${Date.now().toString(36)}-${createHash("sha256")
+    .update(`${precache.length}:${await readFile(templatePath, "utf8")}:${Date.now()}`)
+    .digest("hex")
+    .slice(0, 10)}`;
 
-await writeFile(outputPath, serviceWorker, "utf8");
-console.log(`Generated public/sw.js (${precache.length} precached assets, version ${version})`);
+  const template = await readFile(templatePath, "utf8");
+  const serviceWorker = renderServiceWorker(template, { version, precache });
+
+  await writeFile(outputPath, serviceWorker, "utf8");
+  console.log(`Generated public/sw.js (${precache.length} precached assets, version ${version})`);
+  return { version, precache };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  buildServiceWorker().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
