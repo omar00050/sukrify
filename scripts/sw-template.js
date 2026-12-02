@@ -110,6 +110,8 @@ function isPrecachedAsset(url) {
     url.pathname.startsWith("/icons/") ||
     url.pathname.startsWith("/tesseract/") ||
     url.pathname.startsWith("/traineddata/") ||
+    url.pathname.startsWith("/opencv/") ||
+    url.pathname.startsWith("/ocr/") ||
     url.pathname === "/favicon.ico" ||
     url.pathname === "/favicon-16.png" ||
     url.pathname === "/favicon-32.png" ||

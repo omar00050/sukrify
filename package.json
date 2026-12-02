@@ -1,11 +1,11 @@
 {
   "name": "sokra",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Sokra — private blood glucose tracking for people with diabetes.",
   "scripts": {
     "dev": "cross-env NODE_ENV=development tsx server.ts",
-    "build": "prisma generate && next build && npm run build:server && npm run build:pwa",
+    "build": "prisma generate && node scripts/copy-opencv.mjs && node scripts/build-ocr-workers.mjs && next build && npm run build:server && npm run build:pwa",
     "start": "cross-env NODE_ENV=production node dist-server/server.cjs",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -16,7 +16,10 @@
     "icons": "node scripts/generate-icons.mjs",
     "assets:tesseract": "node scripts/copy-tesseract.mjs",
     "build:server": "node scripts/build-server.mjs",
-    "build:pwa": "node scripts/build-sw.mjs"
+    "build:pwa": "node scripts/build-sw.mjs",
+    "predev": "node scripts/copy-opencv.mjs && node scripts/build-ocr-workers.mjs",
+    "assets:opencv": "node scripts/copy-opencv.mjs",
+    "build:ocr": "node scripts/build-ocr-workers.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
@@ -29,6 +32,7 @@
     "@radix-ui/react-tabs": "1.1.13",
     "@radix-ui/react-tooltip": "1.2.8",
     "@react-pdf/renderer": "4.9.2",
+    "@techstark/opencv-js": "^5.0.0-release.1",
     "bcryptjs": "3.0.3",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",

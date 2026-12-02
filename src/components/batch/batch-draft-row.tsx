@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { motion, useReducedMotion } from "framer-motion";
 import {
@@ -74,6 +75,8 @@ export function BatchDraftRow({
   const tOcr = useTranslations("Ocr");
   const tKind = useTranslations("InsulinKind");
   const reduceMotion = useReducedMotion();
+  const [debugTaps, setDebugTaps] = useState(0);
+  const [debugOpen, setDebugOpen] = useState(false);
   const isProcessing = draft.ocrStatus === "queued" || draft.ocrStatus === "processing";
   const activeTypes = activeInsulinTypes(patient.insulinTypes);
   const SourceIcon = SOURCE_ICONS[draft.source];
@@ -133,6 +136,16 @@ export function BatchDraftRow({
     });
   }
 
+  function tapConfidence() {
+    if (!draft.debug) return;
+    if (debugTaps + 1 >= 5) {
+      setDebugOpen((value) => !value);
+      setDebugTaps(0);
+      return;
+    }
+    setDebugTaps(debugTaps + 1);
+  }
+
   return (
     <motion.article
       id={`draft-${draft.id}`}
@@ -175,8 +188,11 @@ export function BatchDraftRow({
                 {sourceLabel}
               </Badge>
               {draft.source !== "manual" && draft.ocrStatus === "ready" && confidence != null ? (
-                <span
+                <button
+                  type="button"
+                  onClick={tapConfidence}
                   title={`${tOcr("confidence")}: ${confidenceLabel}`}
+                  aria-label={tOcr("debugHint")}
                   className={cn(
                     "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-medium",
                     confidenceClass,
@@ -185,7 +201,7 @@ export function BatchDraftRow({
                   <Sparkles className="h-2.5 w-2.5" />
                   <span className="numeric">{confidence}%</span>
                   <span className="hidden sm:inline">· {confidenceLabel}</span>
-                </span>
+                </button>
               ) : null}
               {draft.ocrStatus === "error" ? (
                 <Badge variant="veryHigh" className="px-1.5 py-0.5 text-[9px]">
@@ -535,6 +551,47 @@ export function BatchDraftRow({
           )}
         </div>
       </div>
+      {debugOpen && draft.debug ? (
+        <div className="border-t border-border/60 bg-slate-950/95 p-3 text-white">
+          <p className="text-[10px] font-semibold">{tOcr("debugTitle")}</p>
+          <p className="mt-0.5 text-[9px] leading-4 text-white/60">{tOcr("debugHint")}</p>
+          <div dir="ltr" className="relative mx-auto mt-2 max-w-md overflow-hidden rounded-lg">
+            <img src={draft.debug.binaryDataUrl} alt="" className="block w-full" />
+            {draft.debug.boxes.map((box, index) => (
+              <span
+                key={`${box.label}-${index}`}
+                className="absolute border border-amber-400/80"
+                style={{
+                  left: `${box.x * 100}%`,
+                  top: `${box.y * 100}%`,
+                  width: `${box.width * 100}%`,
+                  height: `${box.height * 100}%`,
+                }}
+              >
+                <span className="absolute -top-4 left-0 rounded bg-amber-400 px-1 text-[8px] font-bold text-slate-950">
+                  {box.label} {box.confidence}
+                </span>
+              </span>
+            ))}
+          </div>
+          <div dir="ltr" className="mt-2 grid gap-1 sm:grid-cols-2">
+            {draft.debug.boxes.map((box, index) => (
+              <div
+                key={`segments-${index}`}
+                className="flex items-center justify-between gap-2 rounded bg-white/5 px-2 py-1 font-mono text-[9px]"
+              >
+                <span className="font-semibold text-amber-300">{box.label}</span>
+                <span className="text-white/55">
+                  {(box.segments ?? [])
+                    .map((on, segmentIndex) => (on ? "abcdefg"[segmentIndex] : "·"))
+                    .join(" ")}
+                </span>
+                <span>{box.confidence}%</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </motion.article>
   );
 }

@@ -56,6 +56,10 @@ const publicAssets = [
   "/tesseract/tesseract-core-relaxedsimd-lstm.wasm.js",
   "/traineddata/eng.traineddata.gz",
   "/traineddata/ssd.traineddata.gz",
+  "/opencv/opencv.js",
+  "/opencv/LICENSE.txt",
+  "/ocr/opencv-lcd.worker.js",
+  "/ocr/seven-segment.worker.js",
 ];
 
 export function renderServiceWorker(template, { version, precache }) {

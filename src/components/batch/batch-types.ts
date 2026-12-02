@@ -5,7 +5,7 @@ import type {
   SpecialValue,
   GlucoseUnit,
 } from "@/types/domain";
-import type { OcrWarning } from "@/lib/ocr";
+import type { OcrDebug, OcrWarning } from "@/lib/ocr";
 import { fromDisplayGlucose, normalizeReadingValue } from "@/lib/glucose";
 import { parseZonedDateTimeLocal } from "@/lib/timezone";
 
@@ -30,6 +30,7 @@ export interface BatchDraft {
   ocrStatus: OcrStatus;
   confidence: number | null;
   warnings: OcrWarning[];
+  debug?: OcrDebug;
   dateAssumedYear: boolean;
   expanded: boolean;
   decision: "save" | "skip" | null;

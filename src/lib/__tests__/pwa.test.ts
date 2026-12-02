@@ -81,6 +81,9 @@ describe("service worker cache policy", () => {
   it("keeps Tesseract assets precached and version churn in the generator", () => {
     expect(generator).toContain('"/tesseract/worker.min.js"');
     expect(generator).toContain('"/traineddata/ssd.traineddata.gz"');
+    expect(generator).toContain('"/opencv/opencv.js"');
+    expect(generator).toContain('"/ocr/opencv-lcd.worker.js"');
+    expect(generator).toContain('"/ocr/seven-segment.worker.js"');
     expect(generator).toContain("BUILD_ID");
     expect(generator).toContain("Date.now()");
   });

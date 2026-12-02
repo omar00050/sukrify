@@ -1,0 +1,527 @@
+/* OpenCV.js LCD detector/tracker worker. Source bundled to public/ocr/opencv-lcd.worker.js. */
+/* global cv */
+importScripts("/opencv/opencv.js");
+
+const DETECT_EVERY = 8;
+const MAX_CANDIDATES = 8;
+
+let cvPromise = null;
+let previousGray = null;
+let previousCorners = null;
+let frameIndex = 0;
+let processedTimes = [];
+let queue = Promise.resolve();
+
+function ready() {
+  if (cvPromise) return cvPromise;
+  cvPromise = (async () => {
+    let module = self.cv;
+    if (typeof module?.then === "function") module = await module;
+    if (!module?.Mat) {
+      module = await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("OpenCV.js init timed out")), 20000);
+        if (typeof self.cv === "object") {
+          self.cv.onRuntimeInitialized = () => {
+            clearTimeout(timeout);
+            resolve(self.cv);
+          };
+        } else {
+          clearTimeout(timeout);
+          reject(new Error("OpenCV.js did not initialize"));
+        }
+      });
+    }
+    if (!module?.Mat) throw new Error("OpenCV.js is unavailable");
+    return module;
+  })();
+  return cvPromise;
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function orderQuad(points) {
+  const sortedBySum = [...points].sort((a, b) => a.x + a.y - (b.x + b.y));
+  const sortedByDiff = [...points].sort((a, b) => a.y - a.x - (b.y - b.x));
+  return [
+    sortedBySum[0],
+    sortedByDiff[0],
+    sortedBySum[sortedBySum.length - 1],
+    sortedByDiff[sortedByDiff.length - 1],
+  ];
+}
+
+function pointInQuad(point, quad) {
+  let inside = false;
+  for (let i = 0, j = quad.length - 1; i < quad.length; j = i++) {
+    const a = quad[i];
+    const b = quad[j];
+    const intersects =
+      a.y > point.y !== b.y > point.y &&
+      point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y || 1e-9) + a.x;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function quadGeometry(quad, frameWidth = 1, frameHeight = 1) {
+  const widths =
+    Math.hypot((quad[1].x - quad[0].x) * frameWidth, (quad[1].y - quad[0].y) * frameHeight) +
+    Math.hypot((quad[2].x - quad[3].x) * frameWidth, (quad[2].y - quad[3].y) * frameHeight);
+  const heights =
+    Math.hypot((quad[3].x - quad[0].x) * frameWidth, (quad[3].y - quad[0].y) * frameHeight) +
+    Math.hypot((quad[2].x - quad[1].x) * frameWidth, (quad[2].y - quad[1].y) * frameHeight);
+  return { width: Math.max(1e-6, widths / 2), height: Math.max(1e-6, heights / 2) };
+}
+
+function polygonArea(quad) {
+  let area = 0;
+  for (let i = 0; i < quad.length; i += 1) {
+    const next = quad[(i + 1) % quad.length];
+    area += quad[i].x * next.y - next.x * quad[i].y;
+  }
+  return Math.abs(area / 2);
+}
+
+function toCvPoints(cv, quad, width, height) {
+  const values = [];
+  for (const point of quad) values.push(point.x * width, point.y * height);
+  return cv.matFromArray(4, 1, cv.CV_32FC2, values);
+}
+
+function fromCvPoints(data, width, height) {
+  const points = [];
+  for (let i = 0; i < 4; i += 1) {
+    points.push({
+      x: clamp(data[i * 2] / width, 0, 1),
+      y: clamp(data[i * 2 + 1] / height, 0, 1),
+    });
+  }
+  return orderQuad(points);
+}
+
+function smoothCorners(next, previous, alpha) {
+  if (!previous) return next;
+  return next.map((point, index) => ({
+    x: previous[index].x + (point.x - previous[index].x) * alpha,
+    y: previous[index].y + (point.y - previous[index].y) * alpha,
+  }));
+}
+
+function brightnessScore(gray, width, height, quad) {
+  const data = gray.data;
+  const sampling = 14;
+  let insideSum = 0;
+  let insideCount = 0;
+  for (let sy = 1; sy < sampling; sy += 2) {
+    for (let sx = 1; sx < sampling; sx += 2) {
+      const u = sx / sampling;
+      const v = sy / sampling;
+      const top = {
+        x: quad[0].x + (quad[1].x - quad[0].x) * u,
+        y: quad[0].y + (quad[1].y - quad[0].y) * u,
+      };
+      const bottom = {
+        x: quad[3].x + (quad[2].x - quad[3].x) * u,
+        y: quad[3].y + (quad[2].y - quad[3].y) * u,
+      };
+      const point = {
+        x: top.x + (bottom.x - top.x) * v,
+        y: top.y + (bottom.y - top.y) * v,
+      };
+      const x = Math.round(point.x * width);
+      const y = Math.round(point.y * height);
+      if (x >= 0 && y >= 0 && x < width && y < height) {
+        insideSum += data[y * width + x];
+        insideCount += 1;
+      }
+    }
+  }
+  const center = {
+    x: quad.reduce((sum, point) => sum + point.x, 0) / 4,
+    y: quad.reduce((sum, point) => sum + point.y, 0) / 4,
+  };
+  let ringSum = 0;
+  let ringCount = 0;
+  for (let i = 0; i < quad.length; i += 1) {
+    const a = quad[i];
+    const b = quad[(i + 1) % quad.length];
+    for (const t of [0.12, 0.3, 0.5, 0.7, 0.88]) {
+      const edge = {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+      };
+      const outward = {
+        x: center.x + (edge.x - center.x) * 1.14,
+        y: center.y + (edge.y - center.y) * 1.14,
+      };
+      const x = Math.round(outward.x * width);
+      const y = Math.round(outward.y * height);
+      if (x >= 0 && y >= 0 && x < width && y < height) {
+        ringSum += data[y * width + x];
+        ringCount += 1;
+      }
+    }
+  }
+  const inside = insideCount ? insideSum / insideCount : 0;
+  const ring = ringCount ? ringSum / ringCount : 0;
+  return { diff: inside - ring, inside };
+}
+
+function digitBlobCount(cv, gray, width, height, quad) {
+  const geometry = quadGeometry(quad, width, height);
+  const outHeight = 180;
+  const outWidth = clamp(Math.round((geometry.width / geometry.height) * outHeight), 160, 420);
+  const src = toCvPoints(cv, quad, width, height);
+  const dst = cv.matFromArray(4, 1, cv.CV_32FC2, [
+    0, 0, outWidth, 0, outWidth, outHeight, 0, outHeight,
+  ]);
+  const transform = cv.getPerspectiveTransform(src, dst);
+  const warped = new cv.Mat();
+  const binary = new cv.Mat();
+  const contours = new cv.MatVector();
+  const hierarchy = new cv.Mat();
+  try {
+    cv.warpPerspective(gray, warped, transform, new cv.Size(outWidth, outHeight), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
+    cv.adaptiveThreshold(warped, binary, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 31, 10);
+    cv.findContours(binary, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    let count = 0;
+    for (let i = 0; i < contours.size(); i += 1) {
+      const rect = cv.boundingRect(contours.get(i));
+      const aspect = rect.width / Math.max(1, rect.height);
+      if (
+        rect.height >= outHeight * 0.08 &&
+        rect.width * rect.height >= 14 &&
+        aspect >= 0.04 &&
+        aspect <= 1.5
+      ) {
+        count += 1;
+      }
+    }
+    return Math.min(10, count);
+  } finally {
+    src.delete();
+    dst.delete();
+    transform.delete();
+    warped.delete();
+    binary.delete();
+    contours.delete();
+    hierarchy.delete();
+  }
+}
+
+function findQuad(cv, gray, width, height) {
+  const blurred = new cv.Mat();
+  const edges = new cv.Mat();
+  const adaptive = new cv.Mat();
+  const contourSources = [];
+  try {
+    cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0, 0, cv.BORDER_DEFAULT);
+    cv.Canny(blurred, edges, 45, 135, 3, false);
+    cv.adaptiveThreshold(blurred, adaptive, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 41, 8);
+    contourSources.push(edges, adaptive);
+
+    const candidates = [];
+    const seen = new Set();
+    const frameArea = width * height;
+    for (const source of contourSources) {
+      const contours = new cv.MatVector();
+      const hierarchy = new cv.Mat();
+      try {
+        cv.findContours(source, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+        for (let i = 0; i < contours.size(); i += 1) {
+          const contour = contours.get(i);
+          const area = Math.abs(cv.contourArea(contour));
+          if (area < frameArea * 0.025 || area > frameArea * 0.9) continue;
+          const perimeter = cv.arcLength(contour, true);
+          if (perimeter < 80) continue;
+          const approx = new cv.Mat();
+          try {
+            cv.approxPolyDP(contour, approx, perimeter * 0.025, true);
+            if (approx.rows !== 4 || !cv.isContourConvex(approx)) continue;
+            const quad = fromCvPoints(approx.data32S, width, height);
+            const geometry = quadGeometry(quad, width, height);
+            const aspect = geometry.width / geometry.height;
+            if (aspect < 0.85 || aspect > 4.2) continue;
+            const boundingWidth = Math.max(...quad.map((point) => point.x)) - Math.min(...quad.map((point) => point.x));
+            const boundingHeight = Math.max(...quad.map((point) => point.y)) - Math.min(...quad.map((point) => point.y));
+            if (boundingWidth < 0.16 || boundingHeight < 0.08) continue;
+            const centerX = Math.round((quad.reduce((sum, point) => sum + point.x, 0) / 4) * 20);
+            const centerY = Math.round((quad.reduce((sum, point) => sum + point.y, 0) / 4) * 20);
+            const key = `${centerX}:${centerY}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+
+            const brightness = brightnessScore(gray, width, height, quad);
+            const blobs = digitBlobCount(cv, gray, width, height, quad);
+            const aspectScore = clamp(1 - Math.abs(aspect - 1.75) / 1.75, 0, 1);
+            const areaScore = clamp((polygonArea(quad) - 0.025) / 0.35, 0, 1);
+            const brightScore = clamp((brightness.diff + 5) / 55, 0, 1);
+            const blobScore = clamp(blobs / 4, 0, 1);
+            const score =
+              blobScore * 0.35 +
+              brightScore * 0.25 +
+              aspectScore * 0.2 +
+              areaScore * 0.2;
+            if (blobs < 2 || brightness.diff < 2) continue;
+            candidates.push({ quad, score, blobs, brightness: brightness.diff, aspect, area: polygonArea(quad) });
+          } finally {
+            approx.delete();
+          }
+        }
+      } finally {
+        contours.delete();
+        hierarchy.delete();
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates.slice(0, MAX_CANDIDATES)[0] ?? null;
+  } finally {
+    blurred.delete();
+    edges.delete();
+    adaptive.delete();
+  }
+}
+
+function trackQuad(cv, gray, width, height) {
+  if (!previousGray || !previousCorners || previousGray.cols !== gray.cols || previousGray.rows !== gray.rows) {
+    return null;
+  }
+  const prevPts = toCvPoints(cv, previousCorners, width, height);
+  const nextPts = new cv.Mat();
+  const status = new cv.Mat();
+  const err = new cv.Mat();
+  try {
+    cv.calcOpticalFlowPyrLK(
+      previousGray,
+      gray,
+      prevPts,
+      nextPts,
+      status,
+      err,
+      new cv.Size(21, 21),
+      3,
+      new cv.TermCriteria(cv.TERM_CRITERIA_EPS | cv.TERM_CRITERIA_COUNT, 30, 0.01),
+    );
+    const data = nextPts.data32F;
+    const state = status.data;
+    for (let i = 0; i < 4; i += 1) {
+      if (state[i] !== 1) return null;
+      const dx = Math.abs(data[i * 2] / width - previousCorners[i].x);
+      const dy = Math.abs(data[i * 2 + 1] / height - previousCorners[i].y);
+      if (dx > 0.22 || dy > 0.22) return null;
+    }
+    return fromCvPoints(data, width, height);
+  } catch {
+    return null;
+  } finally {
+    prevPts.delete();
+    nextPts.delete();
+    status.delete();
+    err.delete();
+  }
+}
+
+function warpGray(cv, gray, width, height, quad, targetWidth) {
+  const geometry = quadGeometry(quad, width, height);
+  const outWidth = clamp(Math.round(targetWidth), 240, 1200);
+  const outHeight = clamp(
+    Math.round(outWidth * (geometry.height / geometry.width)),
+    120,
+    900,
+  );
+  const src = toCvPoints(cv, quad, width, height);
+  const dst = cv.matFromArray(4, 1, cv.CV_32FC2, [
+    0, 0, outWidth, 0, outWidth, outHeight, 0, outHeight,
+  ]);
+  const transform = cv.getPerspectiveTransform(src, dst);
+  const warped = new cv.Mat();
+  try {
+    cv.warpPerspective(gray, warped, transform, new cv.Size(outWidth, outHeight), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+    const data = new Uint8Array(warped.data.length);
+    data.set(warped.data);
+    return { data, width: outWidth, height: outHeight, buffer: data.buffer };
+  } finally {
+    src.delete();
+    dst.delete();
+    if (transform) transform.delete();
+    warped.delete();
+  }
+}
+
+function recordTiming(started) {
+  const now = performance.now();
+  processedTimes.push(now);
+  processedTimes = processedTimes.filter((time) => now - time <= 1000);
+  return { fps: processedTimes.length, processingMs: now - started };
+}
+
+async function handleDetect(message) {
+  const cv = await ready();
+  const started = performance.now();
+  const width = message.width;
+  const height = message.height;
+  const rgba = cv.matFromImageData({
+    width,
+    height,
+    data: new Uint8ClampedArray(message.data),
+  });
+  const gray = new cv.Mat();
+  let corners = null;
+  let mode = "searching";
+  try {
+    cv.cvtColor(rgba, gray, cv.COLOR_RGBA2GRAY);
+    const trackFirst = Boolean(previousCorners && frameIndex % DETECT_EVERY !== 0);
+    if (trackFirst) {
+      corners = trackQuad(cv, gray, width, height);
+      if (corners) mode = "tracking";
+    }
+    if (!corners) {
+      const detection = findQuad(cv, gray, width, height);
+      if (detection) {
+        corners = detection.quad;
+        mode = "detected";
+      }
+    }
+    if (!corners && previousCorners) {
+      corners = trackQuad(cv, gray, width, height);
+      if (corners) mode = "tracking";
+      else previousCorners = null;
+    }
+    if (corners) {
+      const alpha = mode === "detected" ? 0.55 : 0.72;
+      corners = smoothCorners(corners, previousCorners, alpha);
+      previousCorners = corners;
+      mode = "locked";
+    }
+    let warped = null;
+    if (message.warp && corners) {
+      warped = warpGray(cv, gray, width, height, corners, message.warpWidth ?? 640);
+    }
+    if (previousGray) previousGray.delete();
+    previousGray = gray.clone();
+    frameIndex += 1;
+    const timing = recordTiming(started);
+    return {
+      id: message.id,
+      type: "detect",
+      corners,
+      status: corners ? "locked" : "searching",
+      mode,
+      fps: timing.fps,
+      processingMs: timing.processingMs,
+      warped,
+    };
+  } finally {
+    rgba.delete();
+    gray.delete();
+  }
+}
+
+async function handleDetectImage(message) {
+  const cv = await ready();
+  const bitmap = message.bitmap;
+  const maxWidth = 640;
+  const scale = Math.min(1, maxWidth / bitmap.width);
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d");
+  context.drawImage(bitmap, 0, 0, width, height);
+  const image = context.getImageData(0, 0, width, height);
+  bitmap.close?.();
+  const rgba = cv.matFromImageData(image);
+  const gray = new cv.Mat();
+  try {
+    cv.cvtColor(rgba, gray, cv.COLOR_RGBA2GRAY);
+    const detection = findQuad(cv, gray, width, height);
+    return {
+      id: message.id,
+      type: "detect-image",
+      corners: detection?.quad ?? null,
+      score: detection?.score ?? 0,
+    };
+  } finally {
+    rgba.delete();
+    gray.delete();
+  }
+}
+
+async function handleWarp(message) {
+  const cv = await ready();
+  const bitmap = message.bitmap;
+  const width = bitmap.width;
+  const height = bitmap.height;
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d");
+  context.drawImage(bitmap, 0, 0);
+  const image = context.getImageData(0, 0, width, height);
+  bitmap.close?.();
+  const rgba = cv.matFromImageData(image);
+  const geometry = quadGeometry(message.corners, width, height);
+  const outWidth = clamp(Math.round(message.targetWidth ?? 900), 240, 1400);
+  const outHeight = clamp(Math.round(outWidth * (geometry.height / geometry.width)), 120, 1000);
+  const src = toCvPoints(cv, message.corners, width, height);
+  const dst = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, outWidth, 0, outWidth, outHeight, 0, outHeight]);
+  const transform = cv.getPerspectiveTransform(src, dst);
+  const warped = new cv.Mat();
+  try {
+    cv.warpPerspective(rgba, warped, transform, new cv.Size(outWidth, outHeight), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+    const outputCanvas = new OffscreenCanvas(outWidth, outHeight);
+    const outputContext = outputCanvas.getContext("2d");
+    const output = new ImageData(
+      new Uint8ClampedArray(warped.data),
+      outWidth,
+      outHeight,
+    );
+    outputContext.putImageData(output, 0, 0);
+    const blob = await outputCanvas.convertToBlob({ type: "image/jpeg", quality: 0.92 });
+    return { id: message.id, type: "warp", blob, width: outWidth, height: outHeight };
+  } finally {
+    rgba.delete();
+    src.delete();
+    dst.delete();
+    transform.delete();
+    warped.delete();
+  }
+}
+
+async function handleReset(message) {
+  if (previousGray) previousGray.delete();
+  previousGray = null;
+  previousCorners = null;
+  frameIndex = 0;
+  processedTimes = [];
+  return { id: message.id, type: "reset", ok: true };
+}
+
+self.onmessage = (event) => {
+  const message = event.data;
+  if (!message || typeof message.id !== "number") return;
+  queue = queue
+    .then(async () => {
+      if (message.type === "detect") return handleDetect(message);
+      if (message.type === "detect-image") return handleDetectImage(message);
+      if (message.type === "warp") return handleWarp(message);
+      if (message.type === "reset") return handleReset(message);
+      throw new Error(`Unknown OpenCV worker message: ${message.type}`);
+    })
+    .then((response) => {
+      const transfer = [];
+      if (response?.warped?.buffer) transfer.push(response.warped.buffer);
+      else if (response?.buffer) transfer.push(response.buffer);
+      self.postMessage(response, transfer);
+    })
+    .catch((error) => {
+      try {
+        self.postMessage({
+          id: message.id,
+          type: message.type,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      } catch {
+        // Ignore postMessage failures during worker teardown.
+      }
+    });
+};

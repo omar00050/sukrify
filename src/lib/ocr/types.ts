@@ -7,12 +7,29 @@ export type OcrWarning =
   | "time_without_meridiem"
   | "year_assumed"
   | "low_confidence"
-  | "ssd_unavailable"
+  | "seven_segment_fallback"
   | "used_eng_fallback";
 
 export interface ExtractionField {
   raw: string;
   confidence: number;
+}
+
+export interface OcrDebugBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  label: string;
+  confidence: number;
+  segments?: boolean[];
+}
+
+export interface OcrDebug {
+  width: number;
+  height: number;
+  binaryDataUrl: string;
+  boxes: OcrDebugBox[];
 }
 
 export interface ReadingExtraction {
@@ -27,7 +44,8 @@ export interface ReadingExtraction {
     time: ExtractionField;
   };
   warnings: OcrWarning[];
-  engine: "ssd" | "eng" | "mixed";
+  engine: "seven-segment" | "tesseract" | "mixed";
+  debug?: OcrDebug;
 }
 
 export interface ReadingExtractorInput {

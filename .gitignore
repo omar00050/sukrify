@@ -36,3 +36,7 @@ package-lock.json
 # compiled custom server and generated service worker
 /dist-server
 /public/sw.js
+
+# generated OCR runtime assets
+/public/opencv
+/public/ocr

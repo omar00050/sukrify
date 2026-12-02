@@ -6,6 +6,15 @@ This product includes the following third-party software and assets:
   https://github.com/naptha/tesseract.js
   License files are retained under public/tesseract/.
 
+- OpenCV.js — Apache License 2.0. Copyright OpenCV Foundation and contributors.
+  https://opencv.org / https://github.com/TechStark/opencv-js
+  The generated copy and license are placed under public/opencv/ at build time.
+
+- Seven-segment decoding design informed conceptually by ssocr (GPL-3.0)
+  https://github.com/auerswal/ssocr and jiweibo/SSOCR (GPL-3.0)
+  https://github.com/jiweibo/SSOCR. No GPL source code is included or adapted;
+  Sokra's decoder is an independent implementation.
+
 - Tesseract `eng` and seven-segment `ssd` traineddata models — Apache License 2.0.
   Sources: https://github.com/tesseract-ocr/tessdata and https://github.com/Shreeshrii/tessdata_ssd
   License files are retained under public/traineddata/.

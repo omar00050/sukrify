@@ -525,7 +525,21 @@
     "processingOcr": "Analyzing images…",
     "duplicateEditHint": "If this really is a different reading, edit the value or time above.",
     "summaryDesc": "Saved readings were added to the patient profile.",
-    "useFullImage": "Use full image"
+    "useFullImage": "Use full image",
+    "moveCrop": "Move crop frame",
+    "switchCamera": "Switch camera",
+    "torch": "Torch",
+    "zoom": "Camera zoom",
+    "manualCropActive": "Manual frame · auto-tracking paused",
+    "screenLocked": "Screen locked",
+    "searchingScreen": "Searching for the meter screen…",
+    "detectorLoading": "Loading screen detector…",
+    "detectorFailed": "Automatic detection is unavailable. Use the manual frame.",
+    "autoDetect": "Auto detect",
+    "lowConfidenceTip": "Try tilting the meter slightly to remove reflections, avoid direct light on the screen, and fill the frame with the LCD.",
+    "detectingScreen": "Detecting the LCD screen…",
+    "screenDetected": "Screen detected",
+    "screenNotDetected": "Could not detect the screen automatically. Adjust the frame manually."
   },
   "Ocr": {
     "title": "Meter scan",
@@ -545,13 +559,15 @@
     "failed": "We couldn't read the display clearly.",
     "adjustCrop": "Adjust the screen frame and try again.",
     "regionFailed": "This region couldn't be read.",
-    "trainedModel": "Seven-segment model + Tesseract",
+    "trainedModel": "Seven-segment decoder + Tesseract fallback",
     "editValues": "Edit values",
     "accept": "Use values",
     "dateNotDetected": "We could not read the date clearly.",
     "timeNotDetected": "We could not read the time clearly.",
     "timeNoMeridiem": "AM/PM was unclear; check the time.",
-    "reviewLowConfidence": "Low confidence — check every field."
+    "reviewLowConfidence": "Low confidence — check every field.",
+    "debugTitle": "OCR debug",
+    "debugHint": "Tap the confidence badge 5 times to show the processed mask, digit boxes, and lit segments."
   },
   "Migration": {
     "title": "You have local data",

@@ -181,7 +181,6 @@ export class TesseractSevenSegmentExtractor implements ReadingExtractor {
       if (!timeParts) warnings.push("time_missing");
       if (timeParts && !timeParts.hasMeridiem) warnings.push("time_without_meridiem");
       if (dateAssumedYear) warnings.push("year_assumed");
-      if (ssdFailed) warnings.push("ssd_unavailable");
       if (usedFallback) warnings.push("used_eng_fallback");
 
       const confidence = Math.round(
@@ -192,11 +191,7 @@ export class TesseractSevenSegmentExtractor implements ReadingExtractor {
       if (confidence < 55) warnings.push("low_confidence");
 
       onProgress?.({ stage: "parsing", progress: 0.96 });
-      const engine: ReadingExtraction["engine"] = usedFallback
-        ? "mixed"
-        : ssdFailed
-          ? "eng"
-          : "ssd";
+      const engine: ReadingExtraction["engine"] = usedFallback ? "mixed" : "tesseract";
 
       return {
         value: parsedValue.value,
@@ -214,13 +209,6 @@ export class TesseractSevenSegmentExtractor implements ReadingExtractor {
       };
     });
   }
-}
-
-let extractor: ReadingExtractor | null = null;
-
-export function getReadingExtractor(): ReadingExtractor {
-  if (!extractor) extractor = new TesseractSevenSegmentExtractor();
-  return extractor;
 }
 
 export async function disposeOcrWorkers() {

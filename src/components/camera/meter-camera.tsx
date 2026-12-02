@@ -2,14 +2,59 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Camera, CameraOff, LoaderCircle, RefreshCcw } from "lucide-react";
-import { DEFAULT_CAMERA_CROP, canvasToBlob, type NormalizedRect } from "@/lib/ocr/canvas";
+import {
+  Camera,
+  CameraOff,
+  Flashlight,
+  FlashlightOff,
+  LoaderCircle,
+  RefreshCcw,
+  ScanLine,
+  SwitchCamera,
+  ZoomIn,
+} from "lucide-react";
+import { toast } from "sonner";
+import { DEFAULT_CAMERA_CROP, canvasToBlob, clampRect, type NormalizedRect } from "@/lib/ocr/canvas";
+import { computeObjectFitRect, quadBounds, type Quad } from "@/lib/ocr/geometry";
+import { LcdWorkerClient } from "@/lib/ocr/lcd-detector";
+import { decodeSevenSegmentFrame } from "@/lib/ocr/seven-segment-reader";
+import { consensusSignature, pushVote, type LiveVote } from "@/lib/ocr/vote";
+import {
+  loadCameraCrop,
+  loadSavedCameraId,
+  saveCameraCrop,
+  saveCameraId,
+} from "@/lib/ocr/camera-storage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { CropOverlay } from "@/components/ocr/crop-overlay";
 import { Spinner } from "@/components/ui/spinner";
 
 type CameraStatus = "starting" | "ready" | "error" | "stopped";
+type TrackingStatus = "idle" | "searching" | "locked";
+type LiveReading = {
+  signature: string;
+  text: string;
+  confidence: number;
+  low: boolean;
+};
+
+const CAMERA_REQUEST = {
+  width: { ideal: 1920 },
+  height: { ideal: 1080 },
+} as const;
+
+function formatReadingLabel(
+  value: number | null,
+  special: string | null,
+  dateRaw: string,
+  timeRaw: string,
+): string {
+  const valueLabel = special ?? (value == null ? "" : String(value));
+  const date =
+    /^\d{4}$/.test(dateRaw) ? `${dateRaw.slice(0, 2)}-${dateRaw.slice(2)}` : dateRaw;
+  return [valueLabel, date, timeRaw].filter(Boolean).join(" · ");
+}
 
 export function MeterCamera({
   onCapture,
@@ -20,36 +65,184 @@ export function MeterCamera({
 }) {
   const t = useTranslations("Batch");
   const videoRef = useRef<HTMLVideoElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const detectorRef = useRef<LcdWorkerClient | null>(null);
+  const captureFrameRef = useRef<
+    (auto: boolean, corners?: Quad | null) => Promise<boolean>
+  >(async () => false);
+  const votesRef = useRef<LiveVote[]>([]);
+  const lastAutoSignatureRef = useRef<string | null>(null);
+  const lastAutoAtRef = useRef(0);
+  const autoCaptureBusyRef = useRef(false);
+  const lowStreakRef = useRef(0);
+  const cameraStartTokenRef = useRef(0);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const manualOverrideRef = useRef(false);
+  const detectedQuadRef = useRef<Quad | null>(null);
+
   const [status, setStatus] = useState<CameraStatus>("starting");
   const [errorKind, setErrorKind] = useState<"permission" | "generic">("generic");
   const [videoSize, setVideoSize] = useState({ width: 4, height: 3 });
+  const [contentRect, setContentRect] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const [crop, setCrop] = useState<NormalizedRect>(DEFAULT_CAMERA_CROP);
+  const [manualOverride, setManualOverride] = useState(false);
+  const [manualQuad, setManualQuad] = useState<Quad | null>(null);
+  const [detectedQuad, setDetectedQuad] = useState<Quad | null>(null);
+  const [trackingStatus, setTrackingStatus] = useState<TrackingStatus>("idle");
+  const [detectorFps, setDetectorFps] = useState(0);
+  const [detectorLoading, setDetectorLoading] = useState(false);
+  const [detectorFailed, setDetectorFailed] = useState(false);
+  const [detectorReloadKey, setDetectorReloadKey] = useState(0);
+  const [liveReading, setLiveReading] = useState<LiveReading | null>(null);
+  const [showTip, setShowTip] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [flash, setFlash] = useState(false);
+  const [mirrored, setMirrored] = useState(false);
+  const [cameraId, setCameraId] = useState<string | null>(null);
+  const [cameraLabel, setCameraLabel] = useState("");
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [zoom, setZoom] = useState<{
+    min: number;
+    max: number;
+    step: number;
+    value: number;
+  } | null>(null);
+
+  useEffect(() => {
+    manualOverrideRef.current = manualOverride;
+  }, [manualOverride]);
+
+  useEffect(() => {
+    if (!cameraId) return;
+    const timer = window.setTimeout(() => saveCameraCrop(cameraId, crop), 300);
+    return () => window.clearTimeout(timer);
+  }, [crop, cameraId]);
+
+  useEffect(() => {
+    const element = previewRef.current;
+    if (!element) return;
+    const update = () => {
+      const bounds = element.getBoundingClientRect();
+      setContentRect(
+        computeObjectFitRect({
+          containerWidth: bounds.width,
+          containerHeight: bounds.height,
+          mediaWidth: videoSize.width,
+          mediaHeight: videoSize.height,
+          fit: "cover",
+        }),
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [videoSize]);
 
   function stopStream() {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
   }
 
-  async function startCamera() {
+  function videoTrack() {
+    return streamRef.current?.getVideoTracks()[0] ?? null;
+  }
+
+  async function readCapabilities(track: MediaStreamTrack) {
+    const capabilities = track.getCapabilities?.() as
+      | (MediaTrackCapabilities & {
+          torch?: boolean;
+          zoom?: { min?: number; max?: number; step?: number };
+        })
+      | undefined;
+    setTorchSupported(Boolean(capabilities?.torch));
+    setTorchOn(false);
+    const settings = track.getSettings() as MediaTrackSettings & { zoom?: number };
+    const zoomCaps = capabilities?.zoom;
+    if (
+      zoomCaps &&
+      typeof zoomCaps.min === "number" &&
+      typeof zoomCaps.max === "number" &&
+      zoomCaps.max > zoomCaps.min
+    ) {
+      setZoom({
+        min: zoomCaps.min,
+        max: zoomCaps.max,
+        step: zoomCaps.step || 0.1,
+        value: typeof settings.zoom === "number" ? settings.zoom : zoomCaps.min,
+      });
+    } else {
+      setZoom(null);
+    }
+    try {
+      await track.applyConstraints({
+        advanced: [{ focusMode: "continuous" }],
+      } as unknown as MediaTrackConstraints);
+    } catch {
+      // Continuous focus is not available on every browser/camera.
+    }
+  }
+
+  async function enumerateCameras(activeId: string | null) {
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const cameras = all.filter((device) => device.kind === "videoinput");
+      setDevices(cameras);
+      const active = cameras.find((device) => device.deviceId === activeId);
+      setCameraLabel(active?.label || "");
+    } catch {
+      setDevices([]);
+    }
+  }
+
+  async function startCamera(preferredDeviceId?: string | null) {
+    const token = ++cameraStartTokenRef.current;
     setStatus("starting");
     setErrorKind("generic");
+    setDetectorFailed(false);
+    setLiveReading(null);
+    setShowTip(false);
+    setTrackingStatus("idle");
+    setManualOverride(false);
+    setManualQuad(null);
+    setDetectedQuad(null);
+    detectedQuadRef.current = null;
+    votesRef.current = [];
+    lastAutoSignatureRef.current = null;
     stopStream();
+
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         setStatus("error");
         return;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: { ideal: "environment" },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-        },
-      });
+      let stream: MediaStream | null = null;
+      if (preferredDeviceId) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              ...CAMERA_REQUEST,
+              deviceId: { exact: preferredDeviceId },
+            },
+          });
+        } catch {
+          stream = null;
+        }
+      }
+      if (!stream) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { ...CAMERA_REQUEST, facingMode: { ideal: "environment" } },
+        });
+      }
+      if (token !== cameraStartTokenRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       const video = videoRef.current;
       if (!video) return;
@@ -58,8 +251,27 @@ export function MeterCamera({
       if (video.videoWidth && video.videoHeight) {
         setVideoSize({ width: video.videoWidth, height: video.videoHeight });
       }
+      const track = stream.getVideoTracks()[0];
+      if (track) {
+        await readCapabilities(track);
+        const settings = track.getSettings() as MediaTrackSettings & {
+          deviceId?: string;
+        };
+        const actualId = settings.deviceId || preferredDeviceId || null;
+        const label =
+          devices.find((device) => device.deviceId === actualId)?.label ?? "";
+        setCameraId(actualId);
+        saveCameraId(actualId);
+        const front =
+          settings.facingMode === "user" || /front|facetime|user/i.test(label);
+        setMirrored(front);
+        const savedCrop = loadCameraCrop(actualId || "default");
+        setCrop(savedCrop);
+        await enumerateCameras(actualId);
+      }
       setStatus("ready");
     } catch (error) {
+      if (token !== cameraStartTokenRef.current) return;
       console.warn("[camera]", error);
       if (error instanceof DOMException && error.name === "NotAllowedError") {
         setErrorKind("permission");
@@ -70,52 +282,388 @@ export function MeterCamera({
   }
 
   useEffect(() => {
-    void startCamera();
+    void startCamera(loadSavedCameraId());
     return () => {
+      cameraStartTokenRef.current += 1;
       stopStream();
+      detectorRef.current?.dispose();
+      detectorRef.current = null;
+      void audioContextRef.current?.close();
     };
     // The camera is intentionally started once when this screen opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function capture() {
+  async function switchCamera() {
+    let list = devices;
+    if (list.length === 0) {
+      try {
+        const all = await navigator.mediaDevices.enumerateDevices();
+        list = all.filter((device) => device.kind === "videoinput");
+        setDevices(list);
+      } catch {
+        list = [];
+      }
+    }
+    if (list.length === 0) {
+      toast.error(t("cameraError"));
+      return;
+    }
+    const currentIndex = list.findIndex((device) => device.deviceId === cameraId);
+    const next = list[(currentIndex + 1 + list.length) % list.length]!;
+    saveCameraId(next.deviceId);
+    await startCamera(next.deviceId);
+  }
+
+  async function toggleTorch() {
+    const track = videoTrack();
+    if (!track) return;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: !torchOn }],
+      } as unknown as MediaTrackConstraints);
+      setTorchOn((value) => !value);
+    } catch {
+      setTorchSupported(false);
+    }
+  }
+
+  async function applyZoom(value: number) {
+    const track = videoTrack();
+    if (!track || !zoom) return;
+    setZoom({ ...zoom, value });
+    try {
+      await track.applyConstraints({
+        advanced: [{ zoom: value }],
+      } as unknown as MediaTrackConstraints);
+    } catch {
+      // Ignore unsupported zoom changes.
+    }
+  }
+
+  function playCaptureFeedback() {
+    navigator.vibrate?.([35, 45, 35]);
+    try {
+      audioContextRef.current ??= new AudioContext();
+      const context = audioContextRef.current;
+      if (context.state === "suspended") void context.resume();
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.05, context.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.08);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.08);
+    } catch {
+      // Sound feedback is optional.
+    }
+  }
+
+  async function fullFrameBitmap(): Promise<ImageBitmap> {
     const video = videoRef.current;
-    if (!video || status !== "ready" || capturing) return;
-    const sourceWidth = video.videoWidth;
-    const sourceHeight = video.videoHeight;
-    if (!sourceWidth || !sourceHeight) return;
+    const track = videoTrack();
+    const ImageCaptureCtor = (
+      window as unknown as {
+        ImageCapture?: new (track: MediaStreamTrack) => {
+          grabFrame: () => Promise<ImageBitmap>;
+        };
+      }
+    ).ImageCapture;
+    if (ImageCaptureCtor && track) {
+      try {
+        return await new ImageCaptureCtor(track).grabFrame();
+      } catch {
+        // Fall back to drawing the native video frame.
+      }
+    }
+    if (!video || !video.videoWidth) throw new Error("Video unavailable");
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas unavailable");
+    context.drawImage(video, 0, 0);
+    return createImageBitmap(canvas);
+  }
+
+  async function cropBitmap(
+    bitmap: ImageBitmap,
+    rect: NormalizedRect,
+  ): Promise<Blob> {
+    const safe = clampRect(rect);
+    const sx = Math.round(safe.x * bitmap.width);
+    const sy = Math.round(safe.y * bitmap.height);
+    const sw = Math.max(1, Math.round(safe.width * bitmap.width));
+    const sh = Math.max(1, Math.round(safe.height * bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = sw;
+    canvas.height = sh;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas unavailable");
+    context.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
+    bitmap.close();
+    return canvasToBlob(canvas);
+  }
+
+  async function captureFrame(auto: boolean, corners?: Quad | null): Promise<boolean> {
+    const video = videoRef.current;
+    if (!video || status !== "ready" || capturing) return false;
+    if (auto && Date.now() - lastAutoAtRef.current < 1800) return false;
+    let success = false;
     setCapturing(true);
     try {
-      const sx = Math.round(crop.x * sourceWidth);
-      const sy = Math.round(crop.y * sourceHeight);
-      const sw = Math.max(1, Math.round(crop.width * sourceWidth));
-      const sh = Math.max(1, Math.round(crop.height * sourceHeight));
-      const canvas = document.createElement("canvas");
-      canvas.width = sw;
-      canvas.height = sh;
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Canvas unavailable");
-      context.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
-      const blob = await canvasToBlob(canvas);
+      const quad =
+        corners ??
+        (manualOverrideRef.current ? manualQuad : detectedQuad) ??
+        null;
+      let blob: Blob | null = null;
+      if (quad) {
+        const detector = detectorRef.current;
+        if (detector) {
+          try {
+            const bitmap = await fullFrameBitmap();
+            const warped = await detector.warpImage(bitmap, quad, 1000);
+            blob = warped.blob;
+          } catch {
+            blob = null;
+          }
+        }
+        if (!blob) {
+          const bitmap = await fullFrameBitmap();
+          blob = await cropBitmap(bitmap, quadBounds(quad));
+        }
+      } else {
+        const bitmap = await fullFrameBitmap();
+        blob = await cropBitmap(bitmap, crop);
+      }
       setFlash(true);
       window.setTimeout(() => setFlash(false), 180);
+      if (auto) {
+        lastAutoAtRef.current = Date.now();
+        votesRef.current = [];
+      }
+      playCaptureFeedback();
       onCapture(blob);
+      success = true;
     } catch {
       setStatus("error");
       setErrorKind("generic");
     } finally {
       setCapturing(false);
     }
+    return success;
+  }
+  captureFrameRef.current = captureFrame;
+
+  useEffect(() => {
+    if (status !== "ready" || manualOverride) return;
+    let cancelled = false;
+    let timeout = 0;
+    let detecting = false;
+    let decoding = false;
+    let failed = false;
+    let lastDecode = 0;
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+
+    async function decodeWarped(
+      buffer: ArrayBuffer,
+      width: number,
+      height: number,
+    ) {
+      if (decoding || cancelled) return;
+      decoding = true;
+      try {
+        const { result } = await decodeSevenSegmentFrame(
+          new Uint8Array(buffer),
+          width,
+          height,
+        );
+        if (cancelled || manualOverrideRef.current) return;
+        if (result.value == null && !result.special) {
+          setLiveReading(null);
+          return;
+        }
+        const text = formatReadingLabel(
+          result.value,
+          result.special,
+          result.dateRaw,
+          result.timeRaw,
+        );
+        const low = result.confidence < 55;
+        setLiveReading({
+          signature: text,
+          text,
+          confidence: result.confidence,
+          low,
+        });
+        lowStreakRef.current = low ? lowStreakRef.current + 1 : 0;
+        setShowTip(lowStreakRef.current >= 3);
+
+        const complete = Boolean(
+          text &&
+            result.dateRaw &&
+            result.time &&
+            result.confidence >= 55,
+        );
+        if (!complete) {
+          votesRef.current = [];
+          return;
+        }
+        votesRef.current = pushVote(votesRef.current, {
+          signature: text,
+          confidence: result.confidence,
+        });
+        const signature = consensusSignature(votesRef.current);
+        if (
+          signature &&
+          signature !== lastAutoSignatureRef.current &&
+          !autoCaptureBusyRef.current
+        ) {
+          autoCaptureBusyRef.current = true;
+          const currentCorners = detectedQuadRef.current;
+          try {
+            const captured = await captureFrameRef.current(true, currentCorners);
+            if (captured) lastAutoSignatureRef.current = signature;
+          } finally {
+            autoCaptureBusyRef.current = false;
+          }
+        }
+      } catch {
+        // A single failed live read should not interrupt tracking.
+      } finally {
+        decoding = false;
+      }
+    }
+
+    async function tick() {
+      if (cancelled) return;
+      const video = videoRef.current;
+      if (!video || !video.videoWidth || detecting) {
+        timeout = window.setTimeout(tick, 80);
+        return;
+      }
+      const scale = Math.min(1, 640 / video.videoWidth);
+      const width = Math.max(1, Math.round(video.videoWidth * scale));
+      const height = Math.max(1, Math.round(video.videoHeight * scale));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      context!.drawImage(video, 0, 0, width, height);
+      const image = context!.getImageData(0, 0, width, height);
+      const wantDecode = !decoding && performance.now() - lastDecode >= 200;
+      if (!detectorRef.current) {
+        detectorRef.current = new LcdWorkerClient();
+        setDetectorLoading(true);
+      }
+      detecting = true;
+      try {
+        const result = await detectorRef.current.detectFrame(image, wantDecode);
+        if (cancelled || manualOverrideRef.current) return;
+        setDetectorLoading(false);
+        setDetectorFps(result.fps);
+        if (result.corners) {
+          detectedQuadRef.current = result.corners;
+          setDetectedQuad(result.corners);
+          setTrackingStatus("locked");
+        } else {
+          detectedQuadRef.current = null;
+          setDetectedQuad(null);
+          setTrackingStatus("searching");
+          setLiveReading(null);
+        }
+        if (wantDecode && result.warped) {
+          lastDecode = performance.now();
+          void decodeWarped(
+            result.warped.buffer,
+            result.warped.width,
+            result.warped.height,
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          failed = true;
+          setDetectorFailed(true);
+          setDetectorLoading(false);
+          setTrackingStatus("searching");
+        }
+      } finally {
+        detecting = false;
+        if (!cancelled && !failed) {
+          timeout = window.setTimeout(tick, 80);
+        }
+      }
+    }
+
+    void tick();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+      void detectorRef.current?.reset().catch(() => undefined);
+    };
+    // Detector loop restarts on camera/manual state changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, cameraId, manualOverride, detectorReloadKey]);
+
+  function beginManualRect(next: NormalizedRect) {
+    setCrop(next);
+    manualOverrideRef.current = true;
+    setManualOverride(true);
+    setLiveReading(null);
+    setShowTip(false);
+  }
+
+  function beginManualQuad(next: Quad) {
+    setManualQuad(next);
+    setDetectedQuad(next);
+    detectedQuadRef.current = next;
+    manualOverrideRef.current = true;
+    setManualOverride(true);
+    setLiveReading(null);
+    setShowTip(false);
+  }
+
+  async function resumeAutoDetect() {
+    setManualOverride(false);
+    manualOverrideRef.current = false;
+    setManualQuad(null);
+    setDetectedQuad(null);
+    detectedQuadRef.current = null;
+    setLiveReading(null);
+    setShowTip(false);
+    setTrackingStatus("searching");
+    votesRef.current = [];
+    lastAutoSignatureRef.current = null;
+    await detectorRef.current?.reset().catch(() => undefined);
+  }
+
+  function retryDetector() {
+    setDetectorFailed(false);
+    setDetectorLoading(true);
+    detectorRef.current?.dispose();
+    detectorRef.current = null;
+    setDetectorReloadKey((value) => value + 1);
   }
 
   function stopCamera() {
     stopStream();
     setStatus("stopped");
+    setLiveReading(null);
+    setTrackingStatus("idle");
   }
+
+  const overlayQuad = manualOverride ? manualQuad : detectedQuad;
+  const lockedTone =
+    Boolean(liveReading && !liveReading.low && !manualOverride && detectedQuad);
 
   return (
     <div className="space-y-3">
       <div
+        ref={previewRef}
         className="relative overflow-hidden rounded-2xl border border-border/80 bg-slate-950 shadow-sm"
         style={{ aspectRatio: `${videoSize.width} / ${videoSize.height}` }}
       >
@@ -128,20 +676,73 @@ export function MeterCamera({
             "h-full w-full object-cover transition-opacity",
             status === "ready" ? "opacity-100" : "opacity-0",
           )}
+          style={{ transform: mirrored ? "scaleX(-1)" : undefined }}
         />
         {status === "ready" ? (
           <>
-            <CropOverlay
-              rect={crop}
-              onChange={setCrop}
-              label={t("cropAria")}
-              resizeLabel={t("adjustCrop")}
-            />
-            <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center p-3">
-              <span className="rounded-full bg-black/55 px-3 py-1.5 text-center text-[10px] font-medium leading-4 text-white backdrop-blur">
-                {t("cropDesc")}
+            {contentRect.width > 0 ? (
+              <div
+                className="pointer-events-none absolute"
+                style={{
+                  left: contentRect.x,
+                  top: contentRect.y,
+                  width: contentRect.width,
+                  height: contentRect.height,
+                }}
+              >
+                <CropOverlay
+                  rect={crop}
+                  onChange={beginManualRect}
+                  quad={overlayQuad}
+                  onQuadChange={overlayQuad ? beginManualQuad : undefined}
+                  mirrored={mirrored}
+                  tone={lockedTone ? "locked" : "searching"}
+                  label={t("cropAria")}
+                  resizeLabel={t("adjustCrop")}
+                  moveLabel={t("moveCrop")}
+                />
+              </div>
+            ) : null}
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 p-3">
+              <span
+                className={cn(
+                  "rounded-full px-2.5 py-1 text-[9px] font-semibold backdrop-blur",
+                  lockedTone
+                    ? "bg-emerald-500/85 text-white"
+                    : "bg-amber-500/85 text-slate-950",
+                )}
+              >
+                {manualOverride
+                  ? t("manualCropActive")
+                  : trackingStatus === "locked"
+                    ? t("screenLocked")
+                    : t("searchingScreen")}
+              </span>
+              <span className="numeric rounded-full bg-black/55 px-2 py-1 text-[9px] text-white/80 backdrop-blur">
+                {detectorLoading
+                  ? t("detectorLoading")
+                  : `${detectorFps} fps`}
               </span>
             </div>
+            {liveReading ? (
+              <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center">
+                <div
+                  className={cn(
+                    "rounded-xl px-3 py-2 text-center backdrop-blur",
+                    liveReading.low
+                      ? "bg-amber-500/90 text-slate-950"
+                      : "bg-emerald-600/90 text-white",
+                  )}
+                >
+                  <p className="text-[13px] font-semibold" dir="ltr">
+                    {liveReading.text}
+                  </p>
+                  <p className="numeric text-[9px] opacity-80">
+                    {liveReading.confidence}%
+                  </p>
+                </div>
+              </div>
+            ) : null}
           </>
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
@@ -153,7 +754,12 @@ export function MeterCamera({
             ) : status === "stopped" ? (
               <>
                 <Camera className="h-7 w-7 text-white/60" />
-                <Button type="button" size="sm" variant="secondary" onClick={startCamera}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void startCamera(loadSavedCameraId())}
+                >
                   <RefreshCcw />
                   {t("startCamera")}
                 </Button>
@@ -164,7 +770,12 @@ export function MeterCamera({
                 <p className="max-w-xs text-xs leading-5 text-white/75">
                   {errorKind === "permission" ? t("cameraPermission") : t("cameraError")}
                 </p>
-                <Button type="button" size="sm" variant="secondary" onClick={startCamera}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void startCamera(loadSavedCameraId())}
+                >
                   <RefreshCcw />
                   {t("startCamera")}
                 </Button>
@@ -172,20 +783,93 @@ export function MeterCamera({
             )}
           </div>
         )}
-        {flash ? <div className="pointer-events-none absolute inset-0 animate-pulse bg-white/80" /> : null}
+        {flash ? (
+          <div className="pointer-events-none absolute inset-0 animate-pulse bg-white/80" />
+        ) : null}
       </div>
 
-      <div className="flex items-center justify-center gap-3">
+      {status === "ready" ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void switchCamera()}
+            className="h-9 max-w-[190px] gap-1.5 text-[10px]"
+            title={cameraLabel || t("switchCamera")}
+          >
+            <SwitchCamera className="h-3.5 w-3.5" />
+            <span className="truncate">{cameraLabel || t("switchCamera")}</span>
+          </Button>
+          {torchSupported ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={torchOn ? "default" : "outline"}
+              onClick={() => void toggleTorch()}
+              className="h-9 gap-1.5 text-[10px]"
+            >
+              {torchOn ? (
+                <FlashlightOff className="h-3.5 w-3.5" />
+              ) : (
+                <Flashlight className="h-3.5 w-3.5" />
+              )}
+              {t("torch")}
+            </Button>
+          ) : null}
+          {zoom ? (
+            <label className="flex h-9 min-w-[150px] flex-1 items-center gap-2 rounded-lg border border-border/70 bg-card px-2 text-[10px] text-muted-foreground">
+              <ZoomIn className="h-3.5 w-3.5 shrink-0" />
+              <input
+                type="range"
+                min={zoom.min}
+                max={zoom.max}
+                step={zoom.step}
+                value={zoom.value}
+                onChange={(event) => void applyZoom(Number(event.target.value))}
+                className="h-1.5 w-full accent-primary"
+                aria-label={t("zoom")}
+              />
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+
+      {showTip && !manualOverride ? (
+        <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[10px] leading-5 text-amber-900 dark:text-amber-200">
+          {t("lowConfidenceTip")}
+        </p>
+      ) : null}
+      {detectorFailed && status === "ready" ? (
+        <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[10px] leading-5 text-amber-900 dark:text-amber-200">
+          {t("detectorFailed")}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-center gap-2">
         <Button
           type="button"
-          onClick={capture}
+          onClick={() => void captureFrame(false)}
           disabled={status !== "ready" || capturing}
           size="lg"
-          className="min-w-44 gap-2"
+          className="min-w-40 gap-2"
         >
           {capturing ? <Spinner /> : <Camera className="h-5 w-5" />}
           {capturedCount > 0 ? t("captureNext") : t("capture")}
         </Button>
+        {manualOverride || detectorFailed ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              detectorFailed ? retryDetector() : void resumeAutoDetect()
+            }
+          >
+            <ScanLine />
+            {t("autoDetect")}
+          </Button>
+        ) : null}
         {status === "ready" ? (
           <Button type="button" variant="ghost" size="sm" onClick={stopCamera}>
             {t("stopCamera")}

@@ -117,6 +117,7 @@ export function BatchWorkspace({
             ocrStatus: "ready",
             confidence: extraction.confidence,
             warnings: extraction.warnings,
+            debug: extraction.debug,
             dateAssumedYear: extraction.dateAssumedYear,
             value:
               extraction.value != null && !extraction.special
@@ -219,6 +220,7 @@ export function BatchWorkspace({
       ocrStatus: "queued",
       confidence: null,
       warnings: [],
+      debug: undefined,
       dateAssumedYear: false,
     });
     queueRef.current.push({ id, blob });
