@@ -1,10 +1,15 @@
+import "dotenv/config";
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
+import { getEnv } from "./src/lib/env";
+
+getEnv();
+
 
 const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["@prisma/client", "bcryptjs", "geoip-lite"],
+  serverExternalPackages: ["@prisma/client", "bcryptjs", "geoip-lite", "web-push"],
   async headers() {
     return [
       {
@@ -30,6 +35,15 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: "/push-sw.js",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
+        ],
+      },
+      {
         source: "/manifest.webmanifest",
         headers: [
           {
@@ -40,6 +54,10 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/profile/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }],
+      },
+      {
+        source: "/contribute/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }],
       },
       {

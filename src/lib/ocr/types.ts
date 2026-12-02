@@ -1,4 +1,4 @@
-import type { SpecialValue } from "@/types/domain";
+import type { DateFormat, SpecialValue } from "@/types/domain";
 
 export type OcrWarning =
   | "value_missing"
@@ -51,6 +51,7 @@ export interface ReadingExtraction {
 export interface ReadingExtractorInput {
   image: Blob;
   timeZone: string;
+  dateFormat?: DateFormat;
   signal?: AbortSignal;
   onProgress?: (progress: { stage: "preparing" | "scanning" | "parsing"; progress: number }) => void;
 }

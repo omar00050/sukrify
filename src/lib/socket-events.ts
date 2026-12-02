@@ -14,7 +14,20 @@ export type PatientSocketEvent =
   | {
       type: "reading:deleted";
       readingId: string;
+      reading?: ReadingDTO;
       originClientId: string | null;
+    }
+  | {
+      type: "readings:reviewed";
+      status: "approved" | "rejected";
+      readingIds: string[];
+    }
+  | {
+      type: "contributor:removed";
+      userId: string;
+    }
+  | {
+      type: "contributors:changed";
     }
   | {
       type: "profile:privacy";

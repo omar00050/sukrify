@@ -19,5 +19,16 @@ export default async function SharedProfilePage({
   const { id } = await params;
   const query = await searchParams;
   const view = Array.isArray(query.view) ? query.view[0] : query.view;
-  return <ProfilePage patientId={id} sharedPreview={view === "shared"} />;
+  const pending = Array.isArray(query.pending) ? query.pending[0] : query.pending;
+  const contributed = Array.isArray(query.contributed)
+    ? query.contributed[0]
+    : query.contributed;
+  return (
+    <ProfilePage
+      patientId={id}
+      sharedPreview={view === "shared"}
+      initialPending={pending === "1"}
+      contributionWelcome={contributed === "1"}
+    />
+  );
 }

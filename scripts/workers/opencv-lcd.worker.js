@@ -11,6 +11,7 @@ let previousCorners = null;
 let frameIndex = 0;
 let processedTimes = [];
 let queue = Promise.resolve();
+let lastDetectionDiagnostics = null;
 
 function ready() {
   if (cvPromise) return cvPromise;
@@ -184,17 +185,20 @@ function digitBlobCount(cv, gray, width, height, quad) {
   const hierarchy = new cv.Mat();
   try {
     cv.warpPerspective(gray, warped, transform, new cv.Size(outWidth, outHeight), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
-    cv.adaptiveThreshold(warped, binary, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 31, 10);
+    const blockSize = Math.max(15, (Math.round(outHeight * 0.18) | 1));
+    cv.adaptiveThreshold(warped, binary, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, blockSize, 10);
     cv.findContours(binary, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
     let count = 0;
+    const minimumArea = outWidth * outHeight * 0.0003;
     for (let i = 0; i < contours.size(); i += 1) {
       const rect = cv.boundingRect(contours.get(i));
       const aspect = rect.width / Math.max(1, rect.height);
       if (
-        rect.height >= outHeight * 0.08 &&
-        rect.width * rect.height >= 14 &&
-        aspect >= 0.04 &&
-        aspect <= 1.5
+        rect.height >= outHeight * 0.16 &&
+        rect.width >= outWidth * 0.01 &&
+        rect.width * rect.height >= minimumArea &&
+        aspect >= 0.05 &&
+        aspect <= 1.4
       ) {
         count += 1;
       }
@@ -211,19 +215,50 @@ function digitBlobCount(cv, gray, width, height, quad) {
   }
 }
 
+function minAreaQuad(cv, contour, width, height) {
+  const rect = cv.minAreaRect(contour);
+  if (!rect || rect.size.width < 2 || rect.size.height < 2) return null;
+  const angle = (rect.angle * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const dx = rect.size.width / 2;
+  const dy = rect.size.height / 2;
+  const cx = rect.center.x;
+  const cy = rect.center.y;
+  const points = [
+    { x: cx - dx * cos + dy * sin, y: cy - dx * sin - dy * cos },
+    { x: cx + dx * cos + dy * sin, y: cy + dx * sin - dy * cos },
+    { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos },
+    { x: cx - dx * cos - dy * sin, y: cy - dx * sin + dy * cos },
+  ].map((point) => ({
+    x: clamp(point.x / width, 0, 1),
+    y: clamp(point.y / height, 0, 1),
+  }));
+  return orderQuad(points);
+}
+
 function findQuad(cv, gray, width, height) {
   const blurred = new cv.Mat();
   const edges = new cv.Mat();
   const adaptive = new cv.Mat();
+  const bright = new cv.Mat();
+  const adaptiveBright = new cv.Mat();
   const contourSources = [];
   try {
-    cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0, 0, cv.BORDER_DEFAULT);
+    const minDimension = Math.min(width, height);
+    const blurSize = Math.max(3, Math.round(minDimension * 0.012) | 1);
+    const blockSize = Math.max(15, Math.round(minDimension * 0.06) | 1);
+    cv.GaussianBlur(gray, blurred, new cv.Size(blurSize, blurSize), 0, 0, cv.BORDER_DEFAULT);
     cv.Canny(blurred, edges, 45, 135, 3, false);
-    cv.adaptiveThreshold(blurred, adaptive, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 41, 8);
-    contourSources.push(edges, adaptive);
+    cv.adaptiveThreshold(blurred, adaptive, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, blockSize, 8);
+    cv.threshold(blurred, bright, 0, 255, cv.THRESH_BINARY | cv.THRESH_OTSU);
+    cv.adaptiveThreshold(blurred, adaptiveBright, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, blockSize, 8);
+    contourSources.push(edges, adaptive, bright, adaptiveBright);
 
     const candidates = [];
     const seen = new Set();
+    const diagnostics = { contours: 0, quads: 0, reasons: [], candidates: [] };
+    lastDetectionDiagnostics = diagnostics;
     const frameArea = width * height;
     for (const source of contourSources) {
       const contours = new cv.MatVector();
@@ -232,43 +267,94 @@ function findQuad(cv, gray, width, height) {
         cv.findContours(source, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
         for (let i = 0; i < contours.size(); i += 1) {
           const contour = contours.get(i);
+          diagnostics.contours += 1;
           const area = Math.abs(cv.contourArea(contour));
           if (area < frameArea * 0.025 || area > frameArea * 0.9) continue;
           const perimeter = cv.arcLength(contour, true);
           if (perimeter < 80) continue;
-          const approx = new cv.Mat();
-          try {
-            cv.approxPolyDP(contour, approx, perimeter * 0.025, true);
-            if (approx.rows !== 4 || !cv.isContourConvex(approx)) continue;
-            const quad = fromCvPoints(approx.data32S, width, height);
-            const geometry = quadGeometry(quad, width, height);
-            const aspect = geometry.width / geometry.height;
-            if (aspect < 0.85 || aspect > 4.2) continue;
-            const boundingWidth = Math.max(...quad.map((point) => point.x)) - Math.min(...quad.map((point) => point.x));
-            const boundingHeight = Math.max(...quad.map((point) => point.y)) - Math.min(...quad.map((point) => point.y));
-            if (boundingWidth < 0.16 || boundingHeight < 0.08) continue;
-            const centerX = Math.round((quad.reduce((sum, point) => sum + point.x, 0) / 4) * 20);
-            const centerY = Math.round((quad.reduce((sum, point) => sum + point.y, 0) / 4) * 20);
-            const key = `${centerX}:${centerY}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-
-            const brightness = brightnessScore(gray, width, height, quad);
-            const blobs = digitBlobCount(cv, gray, width, height, quad);
-            const aspectScore = clamp(1 - Math.abs(aspect - 1.75) / 1.75, 0, 1);
-            const areaScore = clamp((polygonArea(quad) - 0.025) / 0.35, 0, 1);
-            const brightScore = clamp((brightness.diff + 5) / 55, 0, 1);
-            const blobScore = clamp(blobs / 4, 0, 1);
-            const score =
-              blobScore * 0.35 +
-              brightScore * 0.25 +
-              aspectScore * 0.2 +
-              areaScore * 0.2;
-            if (blobs < 2 || brightness.diff < 2) continue;
-            candidates.push({ quad, score, blobs, brightness: brightness.diff, aspect, area: polygonArea(quad) });
-          } finally {
-            approx.delete();
+          let quad = null;
+          let lastApproxRows = 0;
+          for (const epsilon of [0.03, 0.05, 0.09, 0.14]) {
+            const approx = new cv.Mat();
+            try {
+              cv.approxPolyDP(contour, approx, perimeter * epsilon, true);
+              lastApproxRows = approx.rows;
+              if (approx.rows === 4 && cv.isContourConvex(approx)) {
+                quad = fromCvPoints(approx.data32S, width, height);
+                break;
+              }
+            } finally {
+              approx.delete();
+            }
           }
+          let usedFallback = false;
+          if (!quad) {
+            quad = minAreaQuad(cv, contour, width, height);
+            usedFallback = Boolean(quad);
+          }
+          if (!quad) {
+            if (diagnostics.reasons.length < 20) diagnostics.reasons.push({ stage: "approx", rows: lastApproxRows });
+            continue;
+          }
+          diagnostics.quads += 1;
+          const geometry = quadGeometry(quad, width, height);
+          const aspect = geometry.width / geometry.height;
+          if (aspect < 0.55 || aspect > 4.5) {
+            if (diagnostics.reasons.length < 20) diagnostics.reasons.push({ stage: "aspect", aspect });
+            continue;
+          }
+          const boundingWidth = Math.max(...quad.map((point) => point.x)) - Math.min(...quad.map((point) => point.x));
+          const boundingHeight = Math.max(...quad.map((point) => point.y)) - Math.min(...quad.map((point) => point.y));
+          if (boundingWidth < 0.14 || boundingHeight < 0.07) {
+            if (diagnostics.reasons.length < 20) diagnostics.reasons.push({ stage: "bounds", boundingWidth, boundingHeight });
+            continue;
+          }
+          const centerX = Math.round((quad.reduce((sum, point) => sum + point.x, 0) / 4) * 20);
+          const centerY = Math.round((quad.reduce((sum, point) => sum + point.y, 0) / 4) * 20);
+          const key = `${centerX}:${centerY}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          const brightness = brightnessScore(gray, width, height, quad);
+          const blobs = digitBlobCount(cv, gray, width, height, quad);
+          const aspectScore =
+            aspect >= 0.7 && aspect <= 1.8
+              ? 1
+              : clamp(
+                  1 -
+                    (aspect < 0.7
+                      ? 0.7 - aspect
+                      : aspect - 1.8),
+                  0,
+                  1,
+                );
+          const areaScore = clamp((polygonArea(quad) - 0.02) / 0.35, 0, 1);
+          const brightScore = clamp((brightness.diff + 5) / 55, 0, 1);
+          const blobScore = clamp(blobs / 4, 0, 1);
+          const touchesEdge = quad.some(
+            (point) =>
+              point.x < 0.015 ||
+              point.x > 0.985 ||
+              point.y < 0.015 ||
+              point.y > 0.985,
+          );
+          const quadArea = polygonArea(quad);
+          const edgePenalty = touchesEdge ? 0.22 : 0;
+          const oversizePenalty = quadArea > 0.55 ? (quadArea - 0.55) * 1.2 : 0;
+          const score =
+            blobScore * 0.3 +
+            brightScore * 0.2 +
+            aspectScore * 0.3 +
+            areaScore * 0.2 -
+            (usedFallback ? 0.03 : 0) -
+            edgePenalty -
+            oversizePenalty;
+          if (brightness.diff < 2) {
+            if (diagnostics.reasons.length < 20) diagnostics.reasons.push({ stage: "content", blobs, brightness: Math.round(brightness.diff), score });
+            continue;
+          }
+          diagnostics.candidates.push({ score, blobs, brightness: Math.round(brightness.diff), aspect, fallback: usedFallback, quad });
+          candidates.push({ quad, score, blobs, brightness: brightness.diff, aspect, area: polygonArea(quad) });
         }
       } finally {
         contours.delete();
@@ -276,11 +362,14 @@ function findQuad(cv, gray, width, height) {
       }
     }
     candidates.sort((a, b) => b.score - a.score);
+    diagnostics.candidates.sort((a, b) => b.score - a.score);
     return candidates.slice(0, MAX_CANDIDATES)[0] ?? null;
   } finally {
     blurred.delete();
     edges.delete();
     adaptive.delete();
+    bright.delete();
+    adaptiveBright.delete();
   }
 }
 
@@ -441,6 +530,7 @@ async function handleDetectImage(message) {
       type: "detect-image",
       corners: detection?.quad ?? null,
       score: detection?.score ?? 0,
+      diagnostics: message.debug ? lastDetectionDiagnostics : undefined,
     };
   } finally {
     rgba.delete();

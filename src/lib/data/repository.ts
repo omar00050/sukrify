@@ -23,7 +23,11 @@ import { DataError } from "@/lib/data/errors";
 export interface DataRepository {
   mode: "local" | "remote";
   listPatients(): Promise<PatientSummary[]>;
+  listContributedPatients(): Promise<PatientSummary[]>;
   getPatient(id: string): Promise<OwnerPatient>;
+  getPatientProfile(
+    id: string,
+  ): Promise<{ patient: OwnerPatient; role: "owner" | "contributor" }>;
   createPatient(input: PatientInput): Promise<PatientSummary>;
   updatePatient(id: string, input: Partial<PatientInput>): Promise<PatientSummary>;
   deletePatient(id: string): Promise<void>;
@@ -51,6 +55,10 @@ class LocalRepository implements DataRepository {
     return getLocalSnapshot().patients.map(summaryFromLocal);
   }
 
+  async listContributedPatients(): Promise<PatientSummary[]> {
+    return [];
+  }
+
   async getPatient(id: string): Promise<OwnerPatient> {
     const patient = getLocalSnapshot().patients.find((item) => item.id === id);
     if (!patient) throw new DataError("not_found", 404);
@@ -58,6 +66,12 @@ class LocalRepository implements DataRepository {
       ...summaryFromLocal(patient),
       readings: sortReadingsDescending(patient.readings),
     };
+  }
+
+  async getPatientProfile(
+    id: string,
+  ): Promise<{ patient: OwnerPatient; role: "owner" | "contributor" }> {
+    return { patient: await this.getPatient(id), role: "owner" };
   }
 
   async createPatient(input: PatientInput): Promise<PatientSummary> {
@@ -70,7 +84,10 @@ class LocalRepository implements DataRepository {
       diabetesType: input.diabetesType ?? null,
       preferredUnit: input.preferredUnit ?? "mg/dL",
       timezone: input.timezone ?? DEFAULT_TIMEZONE,
+      dateFormat: input.dateFormat ?? "MD",
       isPublic: false,
+      contributionsEnabled: false,
+      contributionCode: null,
       insulinTypes: [],
       readings: [],
       createdAt: now,
@@ -92,6 +109,7 @@ class LocalRepository implements DataRepository {
     if (input.diabetesType !== undefined) patient.diabetesType = input.diabetesType;
     if (input.preferredUnit !== undefined) patient.preferredUnit = input.preferredUnit;
     if (input.timezone !== undefined) patient.timezone = input.timezone;
+    if (input.dateFormat !== undefined) patient.dateFormat = input.dateFormat;
     patient.isPublic = false;
     patient.updatedAt = new Date().toISOString();
     setLocalSnapshot(snapshot);
@@ -126,6 +144,7 @@ class LocalRepository implements DataRepository {
       name: input.name.trim(),
       kind: input.kind,
       archived: false,
+      proposed: false,
       createdAt: new Date().toISOString(),
     };
     patient.insulinTypes.push(type);
@@ -196,6 +215,9 @@ class LocalRepository implements DataRepository {
         context: input.context ?? null,
         note: input.note?.trim() || null,
         source: input.source ?? "manual",
+        externalStatus: null,
+        addedById: null,
+        addedByName: null,
         insulinDoses: doses,
         createdAt: now,
         updatedAt: now,
@@ -307,9 +329,22 @@ class RemoteRepository implements DataRepository {
     return data.patients;
   }
 
+  async listContributedPatients(): Promise<PatientSummary[]> {
+    const data = await apiFetch<{ contributed?: PatientSummary[] }>("/api/patients");
+    return data.contributed ?? [];
+  }
+
   async getPatient(id: string): Promise<OwnerPatient> {
     const data = await apiFetch<{ patient: OwnerPatient }>(`/api/patients/${encodeURIComponent(id)}`);
     return data.patient;
+  }
+
+  async getPatientProfile(
+    id: string,
+  ): Promise<{ patient: OwnerPatient; role: "owner" | "contributor" }> {
+    return apiFetch<{ patient: OwnerPatient; role: "owner" | "contributor" }>(
+      `/api/patients/${encodeURIComponent(id)}`,
+    );
   }
 
   async createPatient(input: PatientInput): Promise<PatientSummary> {

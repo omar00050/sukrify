@@ -2,7 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { motion, useReducedMotion } from "framer-motion";
-import { Activity, MoreVertical, Pencil, Plus, Trash2 } from "lucide-react";
+import { Activity, Check, MoreVertical, Pencil, Plus, Trash2, X } from "lucide-react";
 import type { ReadingDTO } from "@/types/domain";
 import {
   formatGlucose,
@@ -18,6 +18,7 @@ import {
 import { STATUS_UI, StatusDot } from "@/components/glucose/status-ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,28 +34,41 @@ interface Group {
   readings: ReadingDTO[];
 }
 
+type ViewerRole = "owner" | "contributor" | "viewer";
+
 export function ReadingsList({
   readings,
   unit,
   locale,
   timeZone,
-  canManage,
+  role,
+  currentUserId,
+  canAdd,
   onEdit,
   onDelete,
   onAdd,
+  onApprove,
+  onReject,
+  approvalPendingId,
 }: {
   readings: ReadingDTO[];
   unit: "mg/dL" | "mmol/L";
   locale: AppLocale;
   timeZone: string;
-  canManage: boolean;
+  role: ViewerRole;
+  currentUserId: string | null;
+  canAdd: boolean;
   onEdit: (reading: ReadingDTO) => void;
   onDelete: (reading: ReadingDTO) => void;
   onAdd: () => void;
+  onApprove?: (reading: ReadingDTO) => void;
+  onReject?: (reading: ReadingDTO) => void;
+  approvalPendingId?: string | null;
 }) {
   const t = useTranslations("Profile");
   const tCommon = useTranslations("Common");
   const tContext = useTranslations("Context");
+  const tExternal = useTranslations("External");
   const reduceMotion = useReducedMotion();
 
   const groups: Group[] = [];
@@ -63,6 +77,15 @@ export function ReadingsList({
     const existing = groups.find((group) => group.key === key);
     if (existing) existing.readings.push(reading);
     else groups.push({ key, date: reading.measuredAt, readings: [reading] });
+  }
+
+  function canEditReading(reading: ReadingDTO): boolean {
+    if (role === "owner") return true;
+    return (
+      role === "contributor" &&
+      reading.externalStatus === "pending" &&
+      reading.addedById === currentUserId
+    );
   }
 
   return (
@@ -76,7 +99,7 @@ export function ReadingsList({
             {t("readingsCount", { count: readings.length })}
           </p>
         </div>
-        {canManage ? (
+        {canAdd ? (
           <Button size="sm" variant="outline" onClick={onAdd}>
             <Plus />
             {t("addReading")}
@@ -90,7 +113,7 @@ export function ReadingsList({
             <Activity className="h-5 w-5" />
           </span>
           <p className="mt-4 text-sm font-medium">{t("noReadings")}</p>
-          {canManage ? (
+          {canAdd ? (
             <Button size="sm" className="mt-4" onClick={onAdd}>
               <Plus />
               {t("addReading")}
@@ -130,6 +153,13 @@ export function ReadingsList({
                 {group.readings.map((reading, readingIndex) => {
                   const status = getReadingStatus(reading);
                   const ui = STATUS_UI[status];
+                  const editable = canEditReading(reading);
+                  const isPending = reading.externalStatus === "pending";
+                  const isRejected = reading.externalStatus === "rejected";
+                  const isApprovedExternal = reading.externalStatus === "approved";
+                  const showOwnerApproved = role === "owner" && isApprovedExternal;
+                  const showRejected = isRejected && role !== "viewer";
+                  const approvable = role === "owner" && isPending && Boolean(onApprove);
                   const content = (
                     <div className="flex min-w-0 flex-1 items-start gap-3">
                       <StatusDot status={status} className="mt-2.5 shrink-0" />
@@ -153,6 +183,34 @@ export function ReadingsList({
                             </span>
                           ) : null}
                         </div>
+                        {isPending ? (
+                          <p className="mt-1.5 inline-flex flex-wrap items-center gap-x-1.5 rounded-md border border-status-high/20 bg-status-highSoft/60 px-2 py-1 text-[9px] font-medium text-status-high">
+                            <span>{tExternal("pendingLabel")}</span>
+                            {reading.addedByName ? (
+                              <span className="font-normal">
+                                · {tExternal("byName", { name: reading.addedByName })}
+                              </span>
+                            ) : null}
+                          </p>
+                        ) : null}
+                        {showOwnerApproved ? (
+                          <p className="mt-1.5 inline-flex flex-wrap items-center gap-x-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-[9px] text-muted-foreground">
+                            <span>{tExternal("approvedBadge")}</span>
+                            {reading.addedByName ? (
+                              <span>· {tExternal("byName", { name: reading.addedByName })}</span>
+                            ) : null}
+                          </p>
+                        ) : null}
+                        {showRejected ? (
+                          <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-destructive/20 bg-destructive/[0.06] px-2 py-1 text-[9px] font-medium text-destructive">
+                            {tExternal("rejectedBadge")}
+                            {reading.addedByName ? (
+                              <span className="font-normal">
+                                · {tExternal("byName", { name: reading.addedByName })}
+                              </span>
+                            ) : null}
+                          </p>
+                        ) : null}
                         {reading.insulinDoses.length > 0 ? (
                           <div className="mt-1.5 flex flex-wrap gap-1">
                             {reading.insulinDoses.map((dose) => (
@@ -191,7 +249,7 @@ export function ReadingsList({
                       }}
                       className="flex items-start gap-1.5 px-4 py-3"
                     >
-                      {canManage ? (
+                      {editable ? (
                         <button
                           type="button"
                           onClick={() => onEdit(reading)}
@@ -206,9 +264,32 @@ export function ReadingsList({
                           {content}
                         </button>
                       ) : (
-                        content
+                        <div className="min-w-0 flex-1">{content}</div>
                       )}
-                      {canManage ? (
+
+                      {approvable ? (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            className="h-9 w-9 text-status-inRange"
+                            aria-label={tExternal("approve")}
+                            onClick={() => onApprove?.(reading)}
+                            disabled={approvalPendingId === reading.id}
+                          >
+                            {approvalPendingId === reading.id ? <Spinner /> : <Check />}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            className="h-9 w-9 text-destructive"
+                            aria-label={tExternal("reject")}
+                            onClick={() => onReject?.(reading)}
+                          >
+                            <X />
+                          </Button>
+                        </div>
+                      ) : editable ? (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button

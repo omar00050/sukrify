@@ -18,15 +18,17 @@ export const insulinTypeSelect = {
   name: true,
   kind: true,
   archived: true,
+  proposed: true,
   createdAt: true,
 } satisfies Prisma.InsulinTypeSelect;
 
 export const readingInclude = {
+  addedBy: { select: { id: true, name: true, email: true } },
   insulinDoses: {
     orderBy: { createdAt: "asc" },
     include: {
       insulinType: {
-        select: { id: true, name: true, kind: true },
+        select: { id: true, name: true, kind: true, proposed: true },
       },
     },
   },
@@ -59,6 +61,7 @@ export function toInsulinTypeDTO(type: InsulinTypeRecord): InsulinTypeDTO {
     name: type.name,
     kind: type.kind as InsulinKind,
     archived: type.archived,
+    proposed: type.proposed,
     createdAt: type.createdAt.toISOString(),
   };
 }
@@ -84,6 +87,9 @@ export function toReadingDTO(reading: ReadingRecord): ReadingDTO {
     context: reading.context as ReadingContext | null,
     note: reading.note,
     source: reading.source as ReadingSource,
+    externalStatus: reading.externalStatus as ReadingDTO["externalStatus"],
+    addedById: reading.addedById,
+    addedByName: reading.addedBy?.name?.trim() || null,
     insulinDoses,
     createdAt: reading.createdAt.toISOString(),
     updatedAt: reading.updatedAt.toISOString(),
@@ -103,7 +109,10 @@ export function toPatientSummary(patient: PatientSummaryRecord): PatientSummary 
     diabetesType: patient.diabetesType as PatientSummary["diabetesType"],
     preferredUnit: patient.preferredUnit as PatientSummary["preferredUnit"],
     timezone: patient.timezone,
+    dateFormat: patient.dateFormat as PatientSummary["dateFormat"],
     isPublic: patient.isPublic,
+    contributionsEnabled: patient.contributionsEnabled,
+    contributionCode: patient.contributionCode,
     insulinTypes: patient.insulinTypes.map(toInsulinTypeDTO),
     createdAt: patient.createdAt.toISOString(),
     updatedAt: patient.updatedAt.toISOString(),
@@ -118,14 +127,26 @@ export function toOwnerPatient(patient: PatientWithRelations): OwnerPatient {
 }
 
 export function toPublicPatient(patient: PatientWithRelations): PublicPatient {
+  const readings = sortReadings(patient.readings)
+    .filter((reading) => reading.externalStatus !== "rejected")
+    .map((reading) => {
+      const dto = toReadingDTO(reading);
+      return {
+        ...dto,
+        addedById: null,
+        addedByName: dto.externalStatus === "pending" ? dto.addedByName : null,
+      };
+    });
   return {
     id: patient.id,
     displayName: patient.displayName,
     preferredUnit: patient.preferredUnit as PublicPatient["preferredUnit"],
     timezone: patient.timezone,
     isPublic: true,
-    insulinTypes: patient.insulinTypes.map(toInsulinTypeDTO),
-    readings: sortReadings(patient.readings).map(toReadingDTO),
+    insulinTypes: patient.insulinTypes
+      .filter((type) => !type.proposed)
+      .map(toInsulinTypeDTO),
+    readings,
     updatedAt: patient.updatedAt.toISOString(),
   };
 }

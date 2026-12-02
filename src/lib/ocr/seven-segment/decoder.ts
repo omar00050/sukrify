@@ -1,4 +1,4 @@
-import type { SpecialValue } from "@/types/domain";
+import type { DateFormat, SpecialValue } from "@/types/domain";
 import {
   parseMeterDate,
   parseMeterTime,
@@ -21,6 +21,19 @@ export interface DebugBox {
   label: string;
   confidence: number;
   segments?: boolean[];
+  coverage?: number[];
+}
+
+export interface DebugLine {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  boxes: Array<{ x: number; y: number; width: number; height: number }>;
+}
+
+export interface RejectedBox extends DebugBox {
+  coverage: number[];
 }
 
 export interface SevenSegmentDebug {
@@ -30,6 +43,8 @@ export interface SevenSegmentDebug {
     data: Uint8Array;
   };
   boxes: DebugBox[];
+  rejected?: RejectedBox[];
+  lines?: DebugLine[];
 }
 
 export interface SevenSegmentResult {
@@ -68,6 +83,7 @@ interface DigitResult {
   char: string;
   confidence: number;
   segments: boolean[];
+  coverage?: number[];
   box: Box;
 }
 
@@ -93,7 +109,7 @@ const SEGMENTS = [
   [0.14, 0.86, 0.86, 1.0],
   [0.0, 0.21, 0.53, 0.92],
   [0.0, 0.21, 0.08, 0.47],
-  [0.14, 0.86, 0.43, 0.57],
+  [0.24, 0.76, 0.42, 0.58],
 ] as const;
 
 function makeIntegral(gray: Uint8Array, width: number, height: number): Uint32Array {
@@ -146,6 +162,39 @@ function blur3x3(source: Uint8Array, width: number, height: number): Uint8Array 
   return result;
 }
 
+function removeLongRuns(mask: Uint8Array, width: number, height: number): Uint8Array {
+  const result = mask.slice();
+  const verticalLimit = Math.max(3, Math.round(height * 0.6));
+  for (let x = 0; x < width; x += 1) {
+    let start = -1;
+    for (let y = 0; y <= height; y += 1) {
+      const on = y < height && mask[y * width + x] === 1;
+      if (on && start < 0) start = y;
+      if (!on && start >= 0) {
+        if (y - start >= verticalLimit) {
+          for (let yy = start; yy < y; yy += 1) result[yy * width + x] = 0;
+        }
+        start = -1;
+      }
+    }
+  }
+  const horizontalLimit = Math.max(3, Math.round(width * 0.6));
+  for (let y = 0; y < height; y += 1) {
+    let start = -1;
+    for (let x = 0; x <= width; x += 1) {
+      const on = x < width && mask[y * width + x] === 1;
+      if (on && start < 0) start = x;
+      if (!on && start >= 0) {
+        if (x - start >= horizontalLimit) {
+          for (let xx = start; xx < x; xx += 1) result[y * width + xx] = 0;
+        }
+        start = -1;
+      }
+    }
+  }
+  return result;
+}
+
 function denoiseMask(mask: Uint8Array, width: number, height: number): Uint8Array {
   const visited = new Uint8Array(mask.length);
   const clean = new Uint8Array(mask.length);
@@ -184,13 +233,20 @@ function denoiseMask(mask: Uint8Array, width: number, height: number): Uint8Arra
         stack.push(neighbour);
       }
     }
-    if (pixels.length < 4) continue;
+    if (pixels.length < Math.max(4, Math.round(width * height * 0.00005))) continue;
     const componentWidth = maxX - minX + 1;
     const componentHeight = maxY - minY + 1;
     if (componentWidth > width * 0.92 && componentHeight > height * 0.92) continue;
     if (minX <= 1 || minY <= 1 || maxX >= width - 2 || maxY >= height - 2) {
       continue;
     }
+    const widthRatio = componentWidth / width;
+    const heightRatio = componentHeight / height;
+    const fillRatio = pixels.length / Math.max(1, componentWidth * componentHeight);
+    if (heightRatio > 0.6 || widthRatio > 0.38) continue;
+    if (widthRatio > 0.22 && heightRatio < 0.02) continue;
+    if (heightRatio > 0.32 && widthRatio < 0.02) continue;
+    if (widthRatio > 0.25 && heightRatio < 0.015) continue;
     for (const pixel of pixels) clean[pixel] = 1;
   }
   return clean;
@@ -230,6 +286,168 @@ function mergeRuns(
   return merged;
 }
 
+function tightenColumn(
+  mask: Uint8Array,
+  width: number,
+  rowStart: number,
+  rowEnd: number,
+  columnStart: number,
+  columnEnd: number,
+): Box[] {
+  const localWidth = columnEnd - columnStart + 1;
+  const localHeight = rowEnd - rowStart + 1;
+  if (localWidth <= 0 || localHeight <= 0) return [];
+  const visited = new Uint8Array(localWidth * localHeight);
+  const stack: number[] = [];
+  const components: Box[] = [];
+  for (let ly = 0; ly < localHeight; ly += 1) {
+    for (let lx = 0; lx < localWidth; lx += 1) {
+      const localIndex = ly * localWidth + lx;
+      if (visited[localIndex]) continue;
+      const globalIndex = (rowStart + ly) * width + columnStart + lx;
+      if (!mask[globalIndex]) continue;
+      stack.length = 0;
+      stack.push(localIndex);
+      visited[localIndex] = 1;
+      let minX = lx;
+      let maxX = lx;
+      let minY = ly;
+      let maxY = ly;
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+        const x = current % localWidth;
+        const y = Math.floor(current / localWidth);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        const neighbours = [current - 1, current + 1, current - localWidth, current + localWidth];
+        for (const neighbour of neighbours) {
+          if (neighbour < 0 || neighbour >= visited.length || visited[neighbour]) continue;
+          const nx = neighbour % localWidth;
+          if (Math.abs(nx - x) > 1) continue;
+          if (!mask[(rowStart + Math.floor(neighbour / localWidth)) * width + columnStart + nx]) {
+            continue;
+          }
+          visited[neighbour] = 1;
+          stack.push(neighbour);
+        }
+      }
+      components.push({
+        x: columnStart + minX,
+        y: rowStart + minY,
+        width: maxX - minX + 1,
+        height: maxY - minY + 1,
+      });
+    }
+  }
+  if (components.length === 0) return [];
+  const tallest = components.reduce((best, component) =>
+    component.height > best.height ? component : best,
+  );
+  const gapLimit = Math.max(4, Math.round(tallest.height * 0.06));
+  const groups: Box[][] = [];
+  const assigned = new Array(components.length).fill(false);
+  const queue: number[] = [];
+  for (let index = 0; index < components.length; index += 1) {
+    if (assigned[index]) continue;
+    const group: Box[] = [components[index]!];
+    assigned[index] = true;
+    queue.length = 0;
+    queue.push(index);
+    while (queue.length > 0) {
+      const currentIndex = queue.pop()!;
+      const current = components[currentIndex]!;
+      for (let otherIndex = 0; otherIndex < components.length; otherIndex += 1) {
+        if (assigned[otherIndex]) continue;
+        const other = components[otherIndex]!;
+        const verticalGap = Math.max(
+          0,
+          Math.max(current.y, other.y) - Math.min(current.y + current.height, other.y + other.height),
+        );
+        const horizontalGap = Math.max(
+          0,
+          Math.max(current.x, other.x) -
+            Math.min(current.x + current.width, other.x + other.width),
+        );
+        if (horizontalGap > 1) continue;
+        const comparableHeight =
+          Math.min(current.height, other.height) >= tallest.height * 0.5 &&
+          verticalGap <= tallest.height * 0.25;
+        if (verticalGap > gapLimit && !comparableHeight) continue;
+        assigned[otherIndex] = true;
+        group.push(other);
+        queue.push(otherIndex);
+      }
+    }
+    groups.push(group);
+  }
+  return groups
+    .map((group) => {
+      const minX = Math.min(...group.map((box) => box.x));
+      const minY = Math.min(...group.map((box) => box.y));
+      const maxX = Math.max(...group.map((box) => box.x + box.width));
+      const maxY = Math.max(...group.map((box) => box.y + box.height));
+      return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+    })
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+function splitLineRows(line: TextLine): TextLine[] {
+  if (line.boxes.length <= 1) return [line];
+  const centerY = (box: Box) => box.y + box.height / 2;
+  const majorHeight = Math.max(4, line.height * 0.12);
+  const major = line.boxes.filter((box) => box.height >= majorHeight);
+  const minor = line.boxes.filter((box) => box.height < majorHeight);
+  if (major.length === 0) return [line];
+  const sorted = [...major].sort((a, b) => centerY(a) - centerY(b));
+  const threshold = Math.max(6, line.height * 0.25);
+  const groups: Box[][] = [];
+  let current: Box[] = [];
+  for (const box of sorted) {
+    if (current.length === 0) {
+      current = [box];
+      continue;
+    }
+    const previous = current[current.length - 1]!;
+    if (centerY(box) - centerY(previous) > threshold) {
+      groups.push(current);
+      current = [box];
+    } else {
+      current.push(box);
+    }
+  }
+  if (current.length > 0) groups.push(current);
+  for (const box of minor) {
+    let nearest = groups[0]!;
+    let nearestDistance = Infinity;
+    for (const group of groups) {
+      const groupCenter =
+        group.reduce((sum, member) => sum + centerY(member), 0) / group.length;
+      const distance = Math.abs(centerY(box) - groupCenter);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = group;
+      }
+    }
+    nearest.push(box);
+  }
+  if (groups.length <= 1) return [line];
+  return groups.map((boxes) => {
+    const minX = Math.min(...boxes.map((box) => box.x));
+    const maxX = Math.max(...boxes.map((box) => box.x + box.width));
+    const minY = Math.min(...boxes.map((box) => box.y));
+    const maxY = Math.max(...boxes.map((box) => box.y + box.height));
+    return {
+      x: minX,
+      y: minY,
+      width: maxX - minX,
+      height: maxY - minY,
+      boxes,
+    };
+  });
+}
+
 function findTextLines(mask: Uint8Array, width: number, height: number): TextLine[] {
   const rowCounts = new Uint16Array(height);
   for (let y = 0; y < height; y += 1) {
@@ -240,14 +458,14 @@ function findTextLines(mask: Uint8Array, width: number, height: number): TextLin
     rowCounts[y] = count;
   }
   const rowRuns = mergeRuns(
-    countRuns(rowCounts, height, 1),
+    countRuns(rowCounts, height, Math.max(2, Math.round(width * 0.004))),
     Math.max(3, Math.round(height * 0.03)),
   );
   const lines: TextLine[] = [];
 
   for (const row of rowRuns) {
     const heightInLine = row.end - row.start + 1;
-    if (heightInLine < 5) continue;
+    if (heightInLine < Math.max(3, Math.round(height * 0.012))) continue;
     const columnCounts = new Uint16Array(width);
     for (let x = 0; x < width; x += 1) {
       let count = 0;
@@ -259,24 +477,7 @@ function findTextLines(mask: Uint8Array, width: number, height: number): TextLin
     const columnRuns = mergeRuns(countRuns(columnCounts, width, 1), 0);
     const boxes: Box[] = [];
     for (const column of columnRuns) {
-      let top = row.end;
-      let bottom = row.start;
-      let hasInk = false;
-      for (let y = row.start; y <= row.end; y += 1) {
-        for (let x = column.start; x <= column.end; x += 1) {
-          if (!mask[y * width + x]) continue;
-          hasInk = true;
-          if (y < top) top = y;
-          if (y > bottom) bottom = y;
-        }
-      }
-      if (!hasInk) continue;
-      boxes.push({
-        x: column.start,
-        y: top,
-        width: column.end - column.start + 1,
-        height: bottom - top + 1,
-      });
+      boxes.push(...tightenColumn(mask, width, row.start, row.end, column.start, column.end));
     }
     if (boxes.length === 0) continue;
     const minX = Math.min(...boxes.map((box) => box.x));
@@ -284,7 +485,7 @@ function findTextLines(mask: Uint8Array, width: number, height: number): TextLin
     const minY = Math.min(...boxes.map((box) => box.y));
     const maxY = Math.max(...boxes.map((box) => box.y + box.height));
     const lineHeight = maxY - minY;
-    if (lineHeight < 5 || maxX - minX < 6) continue;
+    if (lineHeight < Math.max(3, Math.round(height * 0.012)) || maxX - minX < Math.max(6, Math.round(width * 0.01))) continue;
     lines.push({
       x: minX,
       y: minY,
@@ -294,7 +495,7 @@ function findTextLines(mask: Uint8Array, width: number, height: number): TextLin
     });
   }
 
-  return lines;
+  return lines.flatMap(splitLineRows);
 }
 
 function median(values: number[]): number {
@@ -424,33 +625,39 @@ function decodeDigit(
     char,
     confidence: Math.max(20, Math.round(Math.min(...confidences) - ambiguity)),
     segments: bits,
+    coverage: coverages,
     box,
   };
+}
+
+interface RejectedCandidate {
+  box: Box;
+  coverage: number[];
 }
 
 function decodeLine(
   mask: Uint8Array,
   imageWidth: number,
   line: TextLine,
-): { digits: DigitResult[]; angle: number; boxes: Box[] } {
+): { digits: DigitResult[]; angle: number; boxes: Box[]; rejected: RejectedCandidate[] } {
   const tallBoxes = line.boxes.filter((box) => box.height >= line.height * 0.4);
   const medianDigitHeight = median(tallBoxes.map((box) => box.height));
-  const minimumDigitHeight = Math.max(
-    line.height * 0.5,
-    medianDigitHeight * 0.8,
-  );
+  const minimumDigitHeight = Math.max(4, medianDigitHeight * 0.75);
   const candidates = line.boxes.filter(
     (box) =>
       box.height >= minimumDigitHeight &&
       box.width / Math.max(1, box.height) <= 1.35 &&
       box.width >= 2,
   );
-  if (candidates.length === 0) return { digits: [], angle: 0, boxes: [] };
-  const cellHeight = percentile(candidates.map((box) => box.height), 0.75);
-  const angle = estimateLineAngle(candidates);
-  const referenceTop = median(candidates.map((box) => box.y));
+  if (candidates.length === 0) return { digits: [], angle: 0, boxes: [], rejected: [] };
+  const maxHeight = Math.max(...candidates.map((box) => box.height));
+  const reference = candidates.filter((box) => box.height >= maxHeight * 0.85);
+  const geometry = reference.length >= 2 ? reference : candidates;
+  const cellHeight = percentile(geometry.map((box) => box.height), 0.75);
+  const angle = estimateLineAngle(geometry);
+  const referenceTop = median(geometry.map((box) => box.y));
   const referenceX = median(
-    candidates.map((box) => box.x + box.width / 2),
+    geometry.map((box) => box.x + box.width / 2),
   );
   const slope = Math.tan(angle);
   const boxes = candidates.map((box) => ({
@@ -461,11 +668,18 @@ function decodeLine(
     height: cellHeight,
   }));
   const digits: DigitResult[] = [];
+  const rejected: RejectedCandidate[] = [];
   for (const box of boxes) {
     const digit = decodeDigit(mask, imageWidth, box, angle);
     if (digit) digits.push(digit);
+    else {
+      rejected.push({
+        box,
+        coverage: SEGMENTS.map((zone) => coverage(mask, imageWidth, box, angle, zone)),
+      });
+    }
   }
-  return { digits, angle, boxes };
+  return { digits, angle, boxes, rejected };
 }
 
 function classifyMeridiem(
@@ -506,6 +720,8 @@ function topRowGroups(
   mask: Uint8Array,
   imageWidth: number,
   topLine: TextLine,
+  dateFormat: DateFormat,
+  decoded: { digits: DigitResult[]; boxes: Box[] },
 ): {
   dateRaw: string;
   dateConfidence: number;
@@ -515,7 +731,7 @@ function topRowGroups(
   dateDigits: DigitResult[];
   timeDigits: DigitResult[];
 } {
-  const { digits, boxes } = decodeLine(mask, imageWidth, topLine);
+  const { digits, boxes } = decoded;
   if (digits.length < 4) {
     return {
       dateRaw: "",
@@ -554,7 +770,7 @@ function topRowGroups(
 
   const dateRaw = dateDigits.map((digit) => digit.char).join("");
   const timeRaw = timeDigits.map((digit) => digit.char).join("");
-  const dateParsed = parseMeterDate(dateRaw);
+  const dateParsed = parseMeterDate(dateRaw, dateFormat);
   const dateConfidence =
     dateParsed && dateDigits.length >= 4
       ? Math.round(Math.min(...dateDigits.map((digit) => digit.confidence)))
@@ -582,7 +798,136 @@ function topRowGroups(
   };
 }
 
-export function decodeSevenSegment(frame: GrayFrame): SevenSegmentResult {
+interface SupplementaryFields {
+  dateRaw: string;
+  dateConfidence: number;
+  timeRaw: string;
+  timeConfidence: number;
+  meridiem: "AM" | "PM" | null;
+  digits: DigitResult[];
+  score: number;
+}
+
+function digitsFromGroups(
+  digits: DigitResult[],
+  line: TextLine,
+): DigitResult[][] {
+  if (digits.length === 0) return [];
+  const sorted = [...digits].sort((a, b) => a.box.x - b.box.x);
+  const medianWidth = median(sorted.map((digit) => digit.box.width));
+  const gapLimit = Math.max(line.height * 0.45, medianWidth * 0.75);
+  const groups: DigitResult[][] = [[sorted[0]!]];
+  for (let index = 1; index < sorted.length; index += 1) {
+    const previous = sorted[index - 1]!;
+    const current = sorted[index]!;
+    const gap = current.box.x - (previous.box.x + previous.box.width);
+    if (gap > gapLimit) groups.push([current]);
+    else groups[groups.length - 1]!.push(current);
+  }
+  return groups;
+}
+
+interface DecodedLine {
+  line: TextLine;
+  digits: DigitResult[];
+  boxes: Box[];
+  angle: number;
+  rejected: RejectedCandidate[];
+}
+
+function findSupplementaryFields(
+  mask: Uint8Array,
+  imageWidth: number,
+  decodedLines: DecodedLine[],
+  dateFormat: DateFormat,
+): SupplementaryFields {
+  const pairs: SupplementaryFields[] = [];
+  const dateCandidates: SupplementaryFields[] = [];
+  const timeCandidates: SupplementaryFields[] = [];
+
+  for (const decodedEntry of decodedLines) {
+    const { line, digits, boxes, angle } = decodedEntry;
+    const pair = topRowGroups(mask, imageWidth, line, dateFormat, decodedEntry);
+    if (pair.dateRaw && pair.timeRaw) {
+      pairs.push({
+        ...pair,
+        digits: [...pair.dateDigits, ...pair.timeDigits],
+        score: Math.min(pair.dateConfidence, pair.timeConfidence),
+      });
+      continue;
+    }
+
+    if (digits.length < 3) continue;
+    const groups = digitsFromGroups(digits, line);
+    const medianWidth = median(boxes.map((box) => box.width));
+    groups.forEach((group, groupIndex) => {
+      const raw = group.map((digit) => digit.char).join("");
+      const digitsOnly = raw.replace(/\D/g, "");
+      if (digitsOnly.length !== 4 && digitsOnly.length !== 3) return;
+      const right = group[group.length - 1]!.box.x + group[group.length - 1]!.box.width;
+      const meridiem = classifyMeridiem(mask, imageWidth, line, right);
+      const confidence = Math.round(
+        Math.min(...group.map((digit) => digit.confidence)),
+      );
+
+      if (digitsOnly.length === 4 && (groups.length === 1 || groupIndex === 0)) {
+        const date = parseMeterDate(raw, dateFormat);
+        if (date) {
+          dateCandidates.push({
+            dateRaw: raw,
+            dateConfidence: confidence,
+            timeRaw: "",
+            timeConfidence: 0,
+            meridiem: null,
+            digits: group,
+            score: confidence,
+          });
+        }
+      }
+
+      const isRightmostGroup = groupIndex === groups.length - 1;
+      if (
+        digitsOnly.length === 3 ||
+        meridiem ||
+        (digitsOnly.length === 4 && (groups.length === 1 || isRightmostGroup))
+      ) {
+        const time = parseMeterTime(`${raw}${meridiem ?? ""}`);
+        if (time) {
+          timeCandidates.push({
+            dateRaw: "",
+            dateConfidence: 0,
+            timeRaw: `${raw}${meridiem ? ` ${meridiem}` : ""}`,
+            timeConfidence: confidence,
+            meridiem,
+            digits: group,
+            score: confidence,
+          });
+        }
+      }
+    });
+  }
+
+  if (pairs.length > 0) {
+    return pairs.sort((a, b) => b.score - a.score)[0]!;
+  }
+
+  const date = dateCandidates.sort((a, b) => b.score - a.score)[0];
+  const time = timeCandidates.sort((a, b) => b.score - a.score)[0];
+  return {
+    dateRaw: date?.dateRaw ?? "",
+    dateConfidence: date?.dateConfidence ?? 0,
+    timeRaw: time?.timeRaw ?? "",
+    timeConfidence: time?.timeConfidence ?? 0,
+    meridiem: time?.meridiem ?? null,
+    digits: [...(date?.digits ?? []), ...(time?.digits ?? [])],
+    score: Math.min(date?.score ?? 0, time?.score ?? 0),
+  };
+}
+
+export function decodeSevenSegment(
+  frame: GrayFrame,
+  { dateFormat = "MD" }: { dateFormat?: DateFormat } = {},
+): SevenSegmentResult {
   const { width, height, data } = frame;
   const emptyDebug: SevenSegmentDebug = {
     binary: { width, height, data: new Uint8Array(width * height) },
@@ -646,17 +991,44 @@ export function decodeSevenSegment(frame: GrayFrame): SevenSegmentResult {
   }
 
   const denoised = denoiseMask(rawMask, width, height);
+  const lineMask = removeLongRuns(denoised, width, height);
   const binary = new Uint8Array(width * height);
   for (let index = 0; index < denoised.length; index += 1) {
     binary[index] = denoised[index] ? 255 : 0;
   }
-  const lines = findTextLines(denoised, width, height);
+  const lines = findTextLines(lineMask, width, height);
   const debugBoxes: DebugBox[] = [];
+  const debugLines: DebugLine[] = lines.map((line) => ({
+    x: line.x / width,
+    y: line.y / height,
+    width: line.width / width,
+    height: line.height / height,
+    boxes: line.boxes.map((box) => ({
+      x: box.x / width,
+      y: box.y / height,
+      width: box.width / width,
+      height: box.height / height,
+    })),
+  }));
   if (lines.length === 0) {
-    return { ...empty, debug: { binary: { width, height, data: binary }, boxes: [] } };
+    return {
+      ...empty,
+      debug: { binary: { width, height, data: binary }, boxes: [], lines: debugLines },
+    };
   }
 
   const decodedLines = lines.map((line) => ({ line, ...decodeLine(denoised, width, line) }));
+  const debugRejected: RejectedBox[] = decodedLines.flatMap((decoded) =>
+    decoded.rejected.map((candidate) => ({
+      x: candidate.box.x / width,
+      y: candidate.box.y / height,
+      width: candidate.box.width / width,
+      height: candidate.box.height / height,
+      label: "",
+      confidence: 0,
+      coverage: candidate.coverage,
+    })),
+  );
   const valueCandidate = [...decodedLines].sort((a, b) => b.line.height - a.line.height)[0]!;
   const valueDigits = valueCandidate.digits;
   const valueRaw = valueDigits.map((digit) => digit.char).join("");
@@ -675,45 +1047,47 @@ export function decodeSevenSegment(frame: GrayFrame): SevenSegmentResult {
       label: digit.char,
       confidence: digit.confidence,
       segments: digit.segments,
+      coverage: digit.coverage,
     });
   }
 
-  const topLine = [...lines]
-    .filter((line) => line.y + line.height / 2 < valueCandidate.line.y + valueCandidate.line.height * 0.15)
-    .filter((line) => line !== valueCandidate.line)
-    .sort((a, b) => b.boxes.length - a.boxes.length)[0];
-
-  let dateRaw = "";
-  let timeRaw = "";
-  let dateConfidence = 0;
-  let timeConfidence = 0;
-  let meridiem: "AM" | "PM" | null = null;
-  let dateParsed: MeterDateParts | null = null;
-  let timeParsed: MeterTimeParts | null = null;
-  const allDigitConfidences = valueDigits.map((digit) => digit.confidence);
-  if (topLine) {
-    const top = topRowGroups(denoised, width, topLine);
-    dateRaw = top.dateRaw;
-    timeRaw = top.timeRaw;
-    dateConfidence = top.dateConfidence;
-    timeConfidence = top.timeConfidence;
-    meridiem = top.meridiem;
-    dateParsed = parseMeterDate(dateRaw);
+  const supplementaryLines = decodedLines.filter(
+    (entry) =>
+      entry.line !== valueCandidate.line &&
+      entry.line.height <= valueCandidate.line.height * 0.9,
+  );
+  const supplementary = findSupplementaryFields(
+    denoised,
+    width,
+    supplementaryLines,
+    dateFormat,
+  );
+  const dateRaw = supplementary.dateRaw;
+  let timeRaw = supplementary.timeRaw;
+  const dateConfidence = supplementary.dateConfidence;
+  const timeConfidence = supplementary.timeConfidence;
+  const meridiem = supplementary.meridiem;
+  const dateParsed = parseMeterDate(dateRaw, dateFormat);
+  let timeParsed = parseMeterTime(timeRaw);
+  if (!timeParsed && supplementary.timeRaw && meridiem) {
+    timeRaw = `${supplementary.timeRaw} ${meridiem}`;
     timeParsed = parseMeterTime(timeRaw);
-    allDigitConfidences.push(
-      ...[...top.dateDigits, ...top.timeDigits].map((digit) => digit.confidence),
-    );
-    for (const digit of [...top.dateDigits, ...top.timeDigits]) {
-      debugBoxes.push({
-        x: digit.box.x / width,
-        y: digit.box.y / height,
-        width: digit.box.width / width,
-        height: digit.box.height / height,
-        label: digit.char,
-        confidence: digit.confidence,
-        segments: digit.segments,
-      });
-    }
+  }
+  const allDigitConfidences = [
+    ...valueDigits.map((digit) => digit.confidence),
+    ...supplementary.digits.map((digit) => digit.confidence),
+  ];
+  for (const digit of supplementary.digits) {
+    debugBoxes.push({
+      x: digit.box.x / width,
+      y: digit.box.y / height,
+      width: digit.box.width / width,
+      height: digit.box.height / height,
+      label: digit.char,
+      confidence: digit.confidence,
+      segments: digit.segments,
+      coverage: digit.coverage,
+    });
   }
 
   const confidence =
@@ -735,7 +1109,12 @@ export function decodeSevenSegment(frame: GrayFrame): SevenSegmentResult {
     timeConfidence,
     meridiem,
     confidence,
-    debug: { binary: { width, height, data: binary }, boxes: debugBoxes },
+    debug: {
+      binary: { width, height, data: binary },
+      boxes: debugBoxes,
+      rejected: debugRejected,
+      lines: debugLines,
+    },
   };
 }
 

@@ -64,6 +64,22 @@ function GlucoseDot(props: {
 }) {
   const { cx, cy, payload } = props;
   if (cx == null || cy == null || !payload) return null;
+  if (payload.reading.externalStatus != null) {
+    return (
+      <g transform={`translate(${cx}, ${cy})`}>
+        <rect
+          x={-3.2}
+          y={-3.2}
+          width={6.4}
+          height={6.4}
+          transform="rotate(45)"
+          fill="hsl(var(--card))"
+          stroke={STATUS_UI[payload.status].chart}
+          strokeWidth={1.8}
+        />
+      </g>
+    );
+  }
   return (
     <circle
       cx={cx}
@@ -109,6 +125,11 @@ function TrendTooltip({
       {point.reading.context ? (
         <p className="mt-1 text-[10px] text-muted-foreground">
           {tContext(point.reading.context)}
+        </p>
+      ) : null}
+      {point.reading.externalStatus ? (
+        <p className="mt-1 text-[9px] font-medium text-muted-foreground">
+          {t("externalMarker")}
         </p>
       ) : null}
       <p className="mt-1 text-[9px] text-muted-foreground">{t("targetBand")}</p>
@@ -244,7 +265,15 @@ export function GlucoseTrendChart({
             </ResponsiveContainer>
             <div className="flex items-center justify-between px-1 pt-1 text-[9px] text-muted-foreground">
               <span>{t("targetBand")}</span>
-              <span>{formatNumber(points.length, locale)}</span>
+              <div className="flex items-center gap-3">
+                {points.some((point) => point.reading.externalStatus) ? (
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block h-1.5 w-1.5 rotate-45 border border-current" />
+                    {t("externalMarker")}
+                  </span>
+                ) : null}
+                <span>{formatNumber(points.length, locale)}</span>
+              </div>
             </div>
           </div>
         )}

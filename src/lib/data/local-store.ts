@@ -22,9 +22,13 @@ export function getLocalSnapshot(): LocalStoreSnapshot {
       patients: parsed.patients.map((patient) => ({
         ...patient,
         timezone: patient.timezone ?? DEFAULT_TIMEZONE,
+        dateFormat: patient.dateFormat ?? "MD",
+        contributionsEnabled: false,
+        contributionCode: null,
         insulinTypes: patient.insulinTypes.map((type) => ({
           ...type,
           archived: Boolean(type.archived),
+          proposed: Boolean(type.proposed),
         })),
       })),
     };

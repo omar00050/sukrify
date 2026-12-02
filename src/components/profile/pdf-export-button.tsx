@@ -35,6 +35,7 @@ export function PdfExportButton({
   unit,
   locale,
   timeZone,
+  externalIncluded = true,
   iconOnly = false,
   asMenuItem = false,
   className,
@@ -45,6 +46,7 @@ export function PdfExportButton({
   unit: GlucoseUnit;
   locale: AppLocale;
   timeZone: string;
+  externalIncluded?: boolean;
   iconOnly?: boolean;
   asMenuItem?: boolean;
   className?: string;
@@ -55,6 +57,7 @@ export function PdfExportButton({
   const tStatus = useTranslations("Status");
   const tContext = useTranslations("Context");
   const tFooter = useTranslations("Footer");
+  const tExternal = useTranslations("External");
   const [pending, setPending] = useState(false);
 
   async function generate() {
@@ -145,6 +148,10 @@ export function PdfExportButton({
             disclaimer: tStats("disclaimer"),
             sources: tStats("rangeSources"),
             timezone: t("timezone"),
+            externalStatement: externalIncluded
+              ? t("externalIncluded")
+              : t("externalExcluded"),
+            externalPending: tExternal("pendingLabel"),
             statusLabels,
             contextLabels,
           }}

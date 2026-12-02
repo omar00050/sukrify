@@ -12,6 +12,7 @@ scope.onmessage = (event: MessageEvent) => {
     height?: number;
     data?: ArrayBuffer;
     debug?: boolean;
+    dateFormat?: "MD" | "DM";
   };
   if (
     typeof payload?.id !== "number" ||
@@ -23,11 +24,14 @@ scope.onmessage = (event: MessageEvent) => {
   }
   const started = performance.now();
   const gray = new Uint8Array(payload.data);
-  const result = decodeSevenSegment({
-    width: payload.width,
-    height: payload.height,
-    data: gray,
-  });
+  const result = decodeSevenSegment(
+    {
+      width: payload.width,
+      height: payload.height,
+      data: gray,
+    },
+    { dateFormat: payload.dateFormat === "DM" ? "DM" : "MD" },
+  );
   if (!payload.debug) {
     result.debug = {
       binary: { width: 0, height: 0, data: new Uint8Array(0) },

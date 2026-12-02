@@ -51,6 +51,17 @@ export function resetRateLimit(key: string) {
   buckets.delete(key);
 }
 
+export function peekRateLimit(key: string): { count: number; resetAt: number } | null {
+  const now = Date.now();
+  const existing = buckets.get(key);
+  if (!existing) return null;
+  if (existing.resetAt <= now) {
+    buckets.delete(key);
+    return null;
+  }
+  return { count: existing.count, resetAt: existing.resetAt };
+}
+
 export function getClientIp(headers: Headers): string {
   const forwarded = headers.get("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0]!.trim();

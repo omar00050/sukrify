@@ -78,12 +78,17 @@ describe("service worker cache policy", () => {
     expect(template).toContain("isCacheableNavigation(url) && !mayContainUserData(url)");
   });
 
-  it("keeps Tesseract assets precached and version churn in the generator", () => {
+  it("loads OCR assets lazily through a runtime cache, not the install precache", () => {
+    expect(generator).toContain("const runtimeAssets = [");
     expect(generator).toContain('"/tesseract/worker.min.js"');
     expect(generator).toContain('"/traineddata/ssd.traineddata.gz"');
     expect(generator).toContain('"/opencv/opencv.js"');
     expect(generator).toContain('"/ocr/opencv-lcd.worker.js"');
     expect(generator).toContain('"/ocr/seven-segment.worker.js"');
+    expect(template).toContain("const OCR_CACHE");
+    expect(template).toContain("isRuntimeOcrAsset(url)");
+    expect(template).toContain("caches.open(OCR_CACHE)");
+    expect(template).toContain("const cached = await caches.match(request)");
     expect(generator).toContain("BUILD_ID");
     expect(generator).toContain("Date.now()");
   });

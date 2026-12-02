@@ -2,10 +2,12 @@ import {
   ApiError,
   handleApiError,
   readJson,
-  requireOwnedPatient,
+  requirePatientAccess,
   requireUser,
 } from "@/lib/api";
 import { prisma } from "@/lib/db";
+import { logActivity } from "@/lib/activity";
+import { contributorDisplayName, ensureContributionCode } from "@/lib/contributors";
 import {
   patientDetailInclude,
   patientSummaryInclude,
@@ -19,13 +21,22 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   try {
     const user = await requireUser();
     const { id } = await context.params;
-    const patient = await prisma.patient.findFirst({
-      where: { id, ownerId: user.id },
+    await requirePatientAccess(user.id, id);
+    let patient = await prisma.patient.findUnique({
+      where: { id },
       include: patientDetailInclude,
     });
     if (!patient) throw new ApiError(404, "not_found");
+
+    const role = patient.ownerId === user.id ? "owner" : "contributor";
+    if (role === "owner" && !patient.contributionCode) {
+      const code = await ensureContributionCode(patient.id);
+      patient = { ...patient, contributionCode: code };
+    }
+    const dto = toOwnerPatient(patient);
+    if (role === "contributor") dto.contributionCode = null;
     return Response.json(
-      { patient: toOwnerPatient(patient) },
+      { patient: dto, role },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -39,7 +50,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const { id } = await context.params;
     const current = await prisma.patient.findFirst({
       where: { id, ownerId: user.id },
-      select: { id: true, isPublic: true },
+      select: { id: true, isPublic: true, contributionsEnabled: true },
     });
     if (!current) throw new ApiError(404, "not_found");
 
@@ -49,6 +60,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       data,
       include: patientSummaryInclude,
     });
+
+    if (
+      data.contributionsEnabled !== undefined &&
+      data.contributionsEnabled !== current.contributionsEnabled
+    ) {
+      await logActivity({
+        patientId: id,
+        actorId: user.id,
+        actorName: contributorDisplayName({ name: user.name, email: user.email }),
+        type: data.contributionsEnabled ? "contributions_enabled" : "contributions_disabled",
+      });
+    }
 
     if (data.isPublic !== undefined && data.isPublic !== current.isPublic) {
       await emitPatientEvent(id, {

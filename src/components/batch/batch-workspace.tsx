@@ -111,6 +111,7 @@ export function BatchWorkspace({
           const extraction = await getReadingExtractor().extract({
             image: job.blob,
             timeZone,
+            dateFormat: patient.dateFormat,
           });
           if (!mountedRef.current) return;
           const patch: Partial<BatchDraft> = {
@@ -419,7 +420,11 @@ export function BatchWorkspace({
             </div>
             <div className="p-3">
               {mode === "camera" ? (
-                <MeterCamera onCapture={(blob) => addPhoto(blob, "camera")} capturedCount={capturedCount} />
+                <MeterCamera
+                  onCapture={(blob) => addPhoto(blob, "camera")}
+                  capturedCount={capturedCount}
+                  dateFormat={patient.dateFormat}
+                />
               ) : mode === "upload" ? (
                 <div className="space-y-3">
                   <input

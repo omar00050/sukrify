@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   Cloud,
   DatabaseBackup,
+  HeartHandshake,
   LockKeyhole,
   Plus,
   Smartphone,
@@ -27,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { PatientFormDialog } from "@/components/patients/patient-form-dialog";
 import { MigrationCard } from "@/components/migration/migration-card";
 import { InstallBanner } from "@/components/pwa/install-banner";
+import { PushPrompt } from "@/components/notifications/push-prompt";
 
 export function DashboardPage() {
   const { data: session, status } = useSession();
@@ -44,6 +46,7 @@ export function DashboardPage() {
     [status],
   );
   const [patients, setPatients] = useState<PatientSummary[]>([]);
+  const [contributedPatients, setContributedPatients] = useState<PatientSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -53,8 +56,12 @@ export function DashboardPage() {
     setLoading(true);
     setLoadError(false);
     try {
-      const data = await repository.listPatients();
+      const [data, contributed] = await Promise.all([
+        repository.listPatients(),
+        repository.listContributedPatients(),
+      ]);
       setPatients(data);
+      setContributedPatients(contributed);
     } catch (error) {
       toast.error(getErrorMessage(error));
       setLoadError(true);
@@ -106,6 +113,7 @@ export function DashboardPage() {
 
       <div className="mt-7 space-y-4">
         <InstallBanner />
+        <PushPrompt active={isAccount} />
         {isAccount ? (
           <MigrationCard onMigrated={() => setReloadKey((key) => key + 1)} />
         ) : (
@@ -237,6 +245,60 @@ export function DashboardPage() {
             </div>
           </div>
         )}
+
+        {isAccount && contributedPatients.length > 0 ? (
+          <div>
+            <div className="mb-3 flex items-center justify-between">
+              <p className="text-xs font-medium text-muted-foreground">
+                {t("helpingWith", { count: contributedPatients.length })}
+              </p>
+              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <HeartHandshake className="h-3.5 w-3.5" />
+                {t("contributorBadge")}
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {contributedPatients.map((patient) => (
+                <Link
+                  key={patient.id}
+                  href={`/profile/${patient.id}`}
+                  className="group flex h-full flex-col rounded-2xl border border-border/80 bg-card p-5 shadow-sm transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary-soft text-base font-semibold text-primary">
+                        {patient.displayName.slice(0, 1)}
+                      </span>
+                      <div className="min-w-0">
+                        <h2 dir="auto" className="truncate text-[15px] font-semibold">
+                          {patient.displayName}
+                        </h2>
+                        <p dir="auto" className="mt-0.5 truncate text-xs text-muted-foreground">
+                          {patient.fullName}
+                        </p>
+                      </div>
+                    </div>
+                    <Badge variant="secondary" className="shrink-0">
+                      {t("contributorBadge")}
+                    </Badge>
+                  </div>
+                  <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
+                    {t("helpingWithDesc")}
+                  </p>
+                  <div className="mt-auto flex items-center justify-between pt-4">
+                    <span className="rounded-md bg-muted px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                      {patient.preferredUnit === "mg/dL" ? tUnits("mgdl") : tUnits("mmoll")}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                      {t("openProfile")}
+                      <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5 ltr:rotate-180 ltr:group-hover:translate-x-0.5" />
+                    </span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <PatientFormDialog

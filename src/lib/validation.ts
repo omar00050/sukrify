@@ -6,6 +6,7 @@ import {
   INSULIN_KINDS,
   READING_CONTEXTS,
   READING_SOURCES,
+  DATE_FORMATS,
   SPECIAL_VALUES,
 } from "@/types/domain";
 
@@ -62,6 +63,7 @@ export const patientInputSchema = z.object({
     .optional()
     .default(DEFAULT_TIMEZONE)
     .refine((value) => isValidTimeZone(value), "Invalid timezone"),
+  dateFormat: z.enum(DATE_FORMATS).optional().default("MD"),
   isPublic: z.boolean().optional().default(false),
 });
 
@@ -72,7 +74,9 @@ export const patientUpdateSchema = z.object({
   diabetesType: z.enum(DIABETES_TYPES).optional().nullable(),
   preferredUnit: z.enum(GLUCOSE_UNITS).optional(),
   timezone: z.string().refine((value) => isValidTimeZone(value), "Invalid timezone").optional(),
+  dateFormat: z.enum(DATE_FORMATS).optional(),
   isPublic: z.boolean().optional(),
+  contributionsEnabled: z.boolean().optional(),
 });
 
 export const insulinTypeInputSchema = z.object({
@@ -176,6 +180,7 @@ const migrationPatientSchema = z.object({
   diabetesType: z.enum(DIABETES_TYPES).nullable().optional(),
   preferredUnit: z.enum(GLUCOSE_UNITS).default("mg/dL"),
   timezone: z.string().default(DEFAULT_TIMEZONE),
+  dateFormat: z.enum(DATE_FORMATS).optional().default("MD"),
   insulinTypes: z.array(migrationInsulinTypeSchema).max(25),
   readings: z.array(migrationReadingSchema).max(5000),
 });
@@ -189,4 +194,38 @@ export const readingQuerySchema = z.object({
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
   context: z.enum(READING_CONTEXTS).optional(),
+});
+
+export const contributeSchema = z.object({
+  code: z.string().trim().min(1).max(16),
+  name: z.string().trim().min(2).max(80).optional(),
+});
+
+export const rejectReadingSchema = z.object({
+  mode: z.enum(["keep", "delete"]),
+});
+
+export const proposeInsulinTypeSchema = z.object({
+  name: z.string().trim().min(1, "Name is required").max(60),
+  kind: z.enum(INSULIN_KINDS),
+});
+
+export const pushSubscriptionSchema = z.object({
+  subscription: z.object({
+    endpoint: z.string().url().max(2048),
+    expirationTime: z.number().nullable().optional(),
+    keys: z.object({
+      p256dh: z.string().min(1).max(512),
+      auth: z.string().min(1).max(512),
+    }),
+  }),
+});
+
+export const pushUnsubscribeSchema = z.object({
+  endpoint: z.string().url().max(2048),
+});
+
+export const notificationPreferencesSchema = z.object({
+  notifyContributorActivity: z.boolean().optional(),
+  notifyReadingDecisions: z.boolean().optional(),
 });

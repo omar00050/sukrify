@@ -27,7 +27,7 @@ export class HybridMeterExtractor implements ReadingExtractor {
     if (input.signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
     const primaryDate = primary?.fields.date.raw
-      ? parseMeterDate(primary.fields.date.raw)
+      ? parseMeterDate(primary.fields.date.raw, input.dateFormat ?? "MD")
       : null;
     const primaryTime = primary?.fields.time.raw
       ? parseMeterTime(primary.fields.time.raw)
@@ -49,6 +49,7 @@ export class HybridMeterExtractor implements ReadingExtractor {
         fallback = await this.tesseract.extract({
           image: input.image,
           timeZone: input.timeZone,
+          dateFormat: input.dateFormat,
           signal: input.signal,
         });
       } catch (error) {
@@ -62,7 +63,7 @@ export class HybridMeterExtractor implements ReadingExtractor {
     }
 
     const fallbackDate = fallback?.fields.date.raw
-      ? parseMeterDate(fallback.fields.date.raw)
+      ? parseMeterDate(fallback.fields.date.raw, input.dateFormat ?? "MD")
       : null;
     const fallbackTime = fallback?.fields.time.raw
       ? parseMeterTime(fallback.fields.time.raw)

@@ -74,6 +74,15 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
         ],
       },
       {
+        id: "contributors",
+        title: "المساهمون والقراءات الخارجية",
+        body: [
+          "يمكن لصاحب الحساب السماح لآخرين بإضافة قراءات إلى ملف المريض عبر رمز مساهمة أو رابط QR. شارك الرمز مع من تثق به فقط؛ فأي شخص مسجل الدخول ويحمل الرمز يمكنه عرض الملف كاملاً وإضافة قراءات حتى تزيله أو توقف المساهمات.",
+          "تُعلَّم القراءات التي يضيفها المساهمون كخارجية وتبقى معلّقة حتى يعتمدها صاحب الحساب أو يرفضها. صاحب الحساب يحدد من يمكنه المساهمة ويراجع كل ما يضيفونه. تظهر أسماء المساهمين لصاحب الحساب وعلى القراءات التي يضيفونها، بما في ذلك الملف العام أثناء تعليق القراءة.",
+          "باستخدامك رمز المساهمة، فإنك تؤكد أن لديك إذناً بتسجيل بيانات المريض ومشاركتها. ويمكن لصاحب الحساب إزالة وصولك في أي وقت.",
+        ],
+      },
+      {
         id: "availability",
         title: "الخدمة كما هي",
         body: [
@@ -167,6 +176,15 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
         body: [
           "When you make a patient profile public, anyone with the link can see the display name, readings, insulin doses, and notes you entered, without signing in. Do not share the link with anyone you do not want to see that information.",
           "You can make the profile private again at any time, which stops public access until you share it again.",
+        ],
+      },
+      {
+        id: "contributors",
+        title: "Contributors and external readings",
+        body: [
+          "The account owner can let other people add readings to a patient profile by sharing a contribution code or QR link. Only share a code with people you trust: anyone signed in with the code can view the full patient profile and add readings until the owner removes them or disables contributions.",
+          "Readings added by contributors are marked external and stay pending until the account owner approves or rejects them. The account owner decides who can contribute and reviews everything they add. Contributor names are visible to the account owner and on readings they add, including on the public profile while a reading is pending.",
+          "By using a contribution code you confirm that you have permission to record and share the patient's data. The owner can remove your access at any time.",
         ],
       },
       {
@@ -279,6 +297,15 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         ],
       },
       {
+        id: "contributors",
+        title: "المساهمون والقراءات الخارجية",
+        body: [
+          "إذا انضممت إلى ملف مريض برمز مساهمة، نحفظ ربط حسابك بذلك المريض وتاريخ الانضمام والقراءات التي أضفتها. يرى صاحب الحساب اسمك وتاريخ انضمامك وعدد القراءات التي أضفتها، ويمكنه إزالة وصولك في أي وقت.",
+          "تُحفظ قراءات المساهمين كخارجية ومعلّقة حتى يعتمدها صاحب الحساب أو يرفضها. وأثناء التعليق يظهر اسمك مع القراءة في الملف، بما في ذلك الملف العام إذا كان عاماً، وفي تقارير PDF. القراءات المرفوضة التي يُختار إبقاؤها تبقى ظاهرة لصاحب الحساب وللمساهم الذي أضافها، لكنها تختفي من الملف العام وتُستبعد من الرسوم والإحصاءات والتقارير.",
+          "نسجّل سجل نشاط يظهر لصاحب الحساب (من أضاف أو عدّل أو اعتمد أو رفض أو حذف القراءات، وتغييرات الوصول)، ونحفظ اشتراكات إشعارات Push (نقطة النهاية ومفاتيح التشفير) لكل جهاز لنتمكن من إرسال الإشعارات التي تفعّلها.",
+        ],
+      },
+      {
         id: "visit-analytics",
         title: "إحصاءات زيارات مجهولة",
         body: [
@@ -387,6 +414,15 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         body: [
           "Every patient profile is private by default. When you make one public, anyone with the link can see the display name, readings, insulin doses, and notes. The owner's email, full name, and owner ID are not shown.",
           "You can make a profile private again at any time, which stops public access. Profile pages are excluded from search engines and protected with noindex headers even when public.",
+        ],
+      },
+      {
+        id: "contributors",
+        title: "Contributors and external readings",
+        body: [
+          "If you join a patient profile with a contribution code, we store the link between your account and that patient, the join date, and which readings you added. The account owner sees your name, join date, and how many readings you added, and can remove your access at any time.",
+          "Readings added by contributors are stored as external and pending until the owner approves or rejects them. While pending, your name is shown with the reading on the profile (including the public profile when the owner has made it public) and in PDF reports. Rejected readings that are kept remain visible to the owner and to the contributor who added them but are hidden from the public profile and excluded from charts, statistics, and reports.",
+          "We record an activity log (who added, edited, approved, rejected, or deleted readings, and access changes) visible to the account owner, and we store push-notification subscriptions (endpoint and encryption keys) per device so we can deliver the notifications you enable.",
         ],
       },
       {

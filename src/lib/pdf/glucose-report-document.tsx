@@ -46,6 +46,8 @@ export interface ReportLabels {
   disclaimer: string;
   sources: string;
   timezone: string;
+  externalStatement: string;
+  externalPending: string;
   statusLabels: Record<GlucoseStatus, string>;
   contextLabels: Record<string, string>;
 }
@@ -323,6 +325,7 @@ export function GlucoseReportDocument({
               {" · "}
               {labels.timezone}: {timeZone}
             </Text>
+            <Text style={[styles.text, styles.periodText]}>{labels.externalStatement}</Text>
           </View>
         </View>
 
@@ -458,6 +461,12 @@ export function GlucoseReportDocument({
                     maximumFractionDigits: decimals,
                     minimumFractionDigits: decimals,
                   })} ${unit}`;
+                const noteText =
+                  reading.externalStatus === "pending"
+                    ? `${labels.externalPending}${
+                        reading.addedByName ? ` — ${reading.addedByName}` : ""
+                      }${reading.note ? ` · ${reading.note}` : ""}`
+                    : (reading.note ?? "—");
                 return (
                   <View
                     key={reading.id}
@@ -513,7 +522,7 @@ export function GlucoseReportDocument({
                         { width: columnWidths.notes },
                       ]}
                     >
-                      {reading.note ?? "—"}
+                      {noteText}
                     </Text>
                   </View>
                 );

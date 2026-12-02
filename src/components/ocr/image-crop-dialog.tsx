@@ -191,7 +191,7 @@ export function ImageCropDialog({
                   <ScanLine className="h-3 w-3" />
                 )}
                 {detection === "detecting"
-                  ? t("detectingScreen")
+                  ? t("preparingReader")
                   : detection === "detected"
                     ? t("screenDetected")
                     : detection === "failed"

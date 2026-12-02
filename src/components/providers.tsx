@@ -8,6 +8,7 @@ import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { InstallProvider } from "@/components/pwa/install-provider";
 import { ServiceWorkerManager } from "@/components/pwa/service-worker-manager";
+import { PushSubscriptionSync } from "@/components/pwa/push-subscription-sync";
 import { PageViewTracker } from "@/components/analytics/page-view-tracker";
 import type { AppLocale } from "@/lib/dates";
 
@@ -52,6 +53,7 @@ export function Providers({
             </Suspense>
             <ThemedToaster locale={locale} />
             <ServiceWorkerManager />
+            <PushSubscriptionSync />
           </TooltipProvider>
         </ThemeProvider>
       </SessionProvider>

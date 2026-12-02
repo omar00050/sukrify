@@ -19,6 +19,12 @@ model User {
   signupUtmTerm     String?
   signupUtmContent  String?
   patients          Patient[]
+  contributions     PatientContributor[]
+  addedReadings     Reading[]
+  activityLogs      ActivityLog[]
+  pushSubscriptions PushSubscription[]
+  notifyContributorActivity Boolean @default(true)
+  notifyReadingDecisions    Boolean @default(true)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 }
@@ -33,9 +39,14 @@ model Patient {
   diabetesType  String?
   preferredUnit String        @default("mg/dL")
   timezone      String        @default("Africa/Cairo")
+  dateFormat    String        @default("MD")
   isPublic      Boolean       @default(false)
+  contributionCode      String?   @unique
+  contributionsEnabled  Boolean   @default(true)
   insulinTypes  InsulinType[]
   readings      Reading[]
+  contributors  PatientContributor[]
+  activityLogs  ActivityLog[]
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
@@ -49,6 +60,7 @@ model InsulinType {
   name      String
   kind      String
   archived  Boolean       @default(false)
+  proposed  Boolean       @default(false)
   doses     InsulinDose[]
   createdAt DateTime      @default(now())
 
@@ -66,11 +78,16 @@ model Reading {
   context      String?
   note         String?
   source       String        @default("manual")
+  addedById    String?
+  addedBy      User?         @relation(fields: [addedById], references: [id], onDelete: SetNull)
+  externalStatus String?
   insulinDoses InsulinDose[]
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
   @@index([patientId, measuredAt])
+  @@index([patientId, externalStatus])
+  @@index([addedById])
 }
 
 model InsulinDose {
@@ -84,6 +101,46 @@ model InsulinDose {
 
   @@index([readingId])
   @@index([insulinTypeId])
+}
+
+model PatientContributor {
+  id        String    @id @default(cuid())
+  patientId String
+  patient   Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  joinedAt  DateTime  @default(now())
+  removedAt DateTime?
+
+  @@unique([patientId, userId])
+  @@index([userId])
+  @@index([patientId])
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  patientId String
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorName String?
+  type      String
+  data      String?
+  createdAt DateTime @default(now())
+
+  @@index([patientId, createdAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 model Visit {

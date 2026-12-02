@@ -7,6 +7,9 @@ export type ReadingContext = (typeof READING_CONTEXTS)[number];
 export const READING_SOURCES = ["manual", "camera", "upload"] as const;
 export type ReadingSource = (typeof READING_SOURCES)[number];
 
+export const EXTERNAL_READING_STATUSES = ["pending", "approved", "rejected"] as const;
+export type ExternalReadingStatus = (typeof EXTERNAL_READING_STATUSES)[number];
+
 export const SPECIAL_VALUES = ["HI", "LO"] as const;
 export type SpecialValue = (typeof SPECIAL_VALUES)[number];
 
@@ -16,6 +19,9 @@ export type InsulinKind = (typeof INSULIN_KINDS)[number];
 export const DIABETES_TYPES = ["type1", "type2", "gestational", "other"] as const;
 export type DiabetesType = (typeof DIABETES_TYPES)[number];
 
+export const DATE_FORMATS = ["MD", "DM"] as const;
+export type DateFormat = (typeof DATE_FORMATS)[number];
+
 export type GlucoseStatus = "veryLow" | "low" | "inRange" | "high" | "veryHigh";
 
 export interface InsulinTypeDTO {
@@ -24,6 +30,7 @@ export interface InsulinTypeDTO {
   name: string;
   kind: InsulinKind;
   archived: boolean;
+  proposed: boolean;
   createdAt: string;
 }
 
@@ -43,6 +50,9 @@ export interface ReadingDTO {
   context: ReadingContext | null;
   note: string | null;
   source: ReadingSource;
+  externalStatus: ExternalReadingStatus | null;
+  addedById: string | null;
+  addedByName: string | null;
   insulinDoses: InsulinDoseDTO[];
   createdAt: string;
   updatedAt: string;
@@ -56,7 +66,10 @@ export interface PatientSummary {
   diabetesType: DiabetesType | null;
   preferredUnit: GlucoseUnit;
   timezone: string;
+  dateFormat: DateFormat;
   isPublic: boolean;
+  contributionsEnabled: boolean;
+  contributionCode: string | null;
   insulinTypes: InsulinTypeDTO[];
   createdAt: string;
   updatedAt: string;
@@ -94,7 +107,9 @@ export interface PatientInput {
   diabetesType?: DiabetesType | null;
   preferredUnit?: GlucoseUnit;
   timezone?: string;
+  dateFormat?: DateFormat;
   isPublic?: boolean;
+  contributionsEnabled?: boolean;
 }
 
 export interface InsulinTypeInput {
@@ -138,3 +153,63 @@ export interface BatchCreationResult {
 }
 
 export type DuplicateKind = "none" | "possible" | "exact";
+
+export type PatientRole = "owner" | "contributor";
+
+export interface ContributorSummary {
+  id: string;
+  userId: string;
+  name: string;
+  joinedAt: string;
+  readingsAdded: number;
+}
+
+export const ACTIVITY_TYPES = [
+  "reading_added",
+  "reading_edited",
+  "reading_deleted",
+  "reading_approved",
+  "reading_rejected",
+  "contributor_joined",
+  "contributor_removed",
+  "code_regenerated",
+  "contributions_enabled",
+  "contributions_disabled",
+] as const;
+export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+
+export interface ActivityReadingSnapshot {
+  value: number;
+  special: SpecialValue | null;
+  measuredAt: string;
+  context: ReadingContext | null;
+  note: string | null;
+}
+
+export interface ActivityLogData {
+  readingId?: string;
+  readingIds?: string[];
+  value?: number;
+  special?: SpecialValue | null;
+  measuredAt?: string;
+  count?: number;
+  deleted?: boolean;
+  contributorName?: string;
+  before?: ActivityReadingSnapshot;
+  after?: ActivityReadingSnapshot;
+}
+
+export interface ActivityLogDTO {
+  id: string;
+  type: ActivityType;
+  actorId: string | null;
+  actorName: string | null;
+  createdAt: string;
+  data: ActivityLogData | null;
+}
+
+export interface ActivityActor {
+  id: string | null;
+  name: string;
+  isOwner: boolean;
+}

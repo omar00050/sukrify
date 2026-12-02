@@ -40,6 +40,17 @@ The interface is Arabic-first with full RTL support, and ships in English as wel
   - No generated tokens: the share dialog copies the profile URL and renders a downloadable QR code.
   - Private profiles must be made public first.
   - Public responses never expose the owner's email or full name.
+- **Contributors & external readings** (account mode)
+  - Every patient gets a unique 6-character contribution code (no 0/O/1/I/L) with its own QR that opens `/contribute/<code>`.
+  - Invited nurses, doctors, and family sign in or create an account, then land on the add-reading screen and use the same manual, camera, upload, and batch tools.
+  - Their readings are stored as external and stay pending until the owner approves or rejects them (one by one or "approve all pending"); the owner can regenerate the code, pause contributions, and remove contributors.
+  - Pending readings are labeled with the contributor's name everywhere, including the public profile and PDF; rejected readings can be kept hidden from public view or deleted.
+  - "Exclude external readings" recalculates charts, stats, GMI, and PDF reports without them.
+  - A per-patient activity log records additions, edits (before/after), deletions, approvals, rejections, contributor changes, and code changes.
+- **Web Push notifications**
+  - VAPID-based push with `web-push` and a `PushSubscription` row per user/device.
+  - The owner is notified of contributor additions, edits, and deletions; contributors are notified of approvals and rejections, even when the app is closed.
+  - Optional per-type toggles in account settings; works on Android and installed iOS/iPadOS PWAs (16.4+).
 - **Realtime**
   - Socket.io rooms scoped to patient IDs, authorized server-side.
   - Live add/edit/delete propagation to owner devices and public viewers.
@@ -50,7 +61,7 @@ The interface is Arabic-first with full RTL support, and ships in English as wel
 - **Installable PWA**
   - Manifest, maskable icons, apple-touch icon, and a generated service worker.
   - Install button and dismissible dashboard banner, with the iOS Safari Share → Add to Home Screen sheet as fallback.
-  - Offline public pages and OCR assets: OpenCV.js, both OCR workers, and the Tesseract fallback assets are precached, while profile, batch, and other user-data pages are deliberately never cached.
+  - Offline public pages: the install precache covers the app shell, fonts, and icons. OpenCV.js, both OCR workers, and the Tesseract fallback assets (~13 MB) are **not** downloaded at install; they are cached into a separate runtime cache the first time a camera/upload OCR screen opens, and served cache-first afterwards, so OCR still works offline after that first load. Profile, batch, and other user-data HTML is deliberately never cached.
   - “New version available” toast when an updated service worker is waiting.
 - **SEO and public content**
   - Per-page canonical URLs, Arabic/English hreflang, Open Graph/Twitter images generated with `next/og`, JSON-LD, sitemap, and robots rules.
@@ -82,6 +93,7 @@ The interface is Arabic-first with full RTL support, and ships in English as wel
 - Framer Motion, Recharts, next-intl, next-themes
 - OpenCV.js (`@techstark/opencv-js`) + custom seven-segment decoder; Tesseract.js 7 fallback with self-hosted `ssd` + `eng` models
 - `@react-pdf/renderer`, `qrcode`, date-fns + `date-fns-tz`, Zod
+- `web-push` for VAPID Web Push notifications
 - `geoip-lite` for offline country lookup in first-party analytics
 - PWA via a generated service worker (no runtime dependency), esbuild for the compiled server
 
@@ -169,9 +181,24 @@ PORT=3000
 HOSTNAME="0.0.0.0"
 ANALYTICS_SALT="<openssl rand -hex 32>"
 ADMIN_EMAILS="you@example.com"
+VAPID_PUBLIC_KEY="<npx web-push generate-vapid-keys --json>"
+VAPID_PRIVATE_KEY="<same command>"
+VAPID_SUBJECT="mailto:you@example.com"
 ```
 
-Generate the analytics salt with `openssl rand -hex 32`. Analytics is disabled (with a server warning) if `ANALYTICS_SALT` is missing, so raw IPs are never stored as a fallback.
+Generate the analytics salt with `openssl rand -hex 32`. Startup validation requires `ANALYTICS_SALT` (at least 16 characters); raw IPs are never stored as a fallback.
+
+Generate the VAPID pair with `npx web-push generate-vapid-keys --json`. Push notifications are disabled with a server warning if the three VAPID values are empty; set all three or none.
+
+**Environment validation:** `src/lib/env.ts` uses Zod to validate the runtime configuration at startup (`server.ts`) and during `next build` (`next.config.ts`), so misconfiguration fails fast with a message naming the variable instead of surfacing later at runtime:
+
+- `DATABASE_URL` must be a URL with a supported protocol (`file:`, `postgres:`, `postgresql:`, `mysql:`, `mysql2:`).
+- `AUTH_SECRET` must be at least 32 characters; `ANALYTICS_SALT` at least 16.
+- `AUTH_URL` and `NEXT_PUBLIC_APP_URL` must be valid `http`/`https` URLs.
+- `PORT` must be an integer from 1 to 65535 (defaults to 3000).
+- `ADMIN_EMAILS` must be a comma-separated list of valid emails; leave it empty to disable the admin analytics dashboard for everyone.
+
+A common hosting-panel mistake is pasting values **with the surrounding quotes included** (for example `AUTH_SECRET="abc..."` where the quotes become part of the value). The validator detects literal quotes and fails with a message telling you to remove them in the hosting panel or `.env` file.
 
 `DATABASE_URL` is relative to the Prisma schema in development, so `file:./sokra.db` creates `prisma/sokra.db`. Prisma is configured through `prisma.config.ts`, which loads `.env`, sets the schema/migrations paths, reads `DATABASE_URL`, and runs `tsx prisma/seed.ts` for `prisma db seed`.
 
@@ -215,6 +242,7 @@ npm run db:deploy        # prisma migrate deploy
 npm run db:studio        # Prisma Studio
 npm run icons            # regenerate app icons from public/logo-mark.svg
 npm run assets:tesseract # copy worker/core and gzip models if raw models exist
+npm run ocr:accuracy     # real photos + generated variations + synthetic accuracy report
 ```
 
 `npm run build` copies OpenCV and builds the OCR workers before Next.js, then bundles `dist-server/server.cjs` and `public/sw.js`. It needs devDependencies (`esbuild` for the server/workers and `tsx` if you run the seed). Do not install with `--omit=dev` or `NODE_ENV=production npm ci` on a build machine; install normally, then run the production start command.
@@ -230,6 +258,9 @@ Key relations:
 - `Patient 1:n InsulinType`
 - `Reading 1:n InsulinDose`
 - `InsulinType 1:n InsulinDose`
+- `Patient 1:n PatientContributor`, `User 1:n PatientContributor` (contributor access with `joinedAt`/`removedAt`)
+- `Reading.addedById` + `Reading.externalStatus` (`pending`/`approved`/`rejected`) mark external readings; `InsulinType.proposed` marks contributor-proposed types
+- `Patient 1:n ActivityLog` (contributor/approval timeline) and `User 1:n PushSubscription` (Web Push devices)
 
 `User` also stores optional first-touch signup attribution (`signupUtm*`) captured from the campaign cookie. `Visit` holds private first-party analytics records; it is not linked to patient readings.
 
@@ -245,14 +276,33 @@ Every patient has an IANA timezone (default `Africa/Cairo`), editable in patient
 
 A public-profile viewer can enable “Notify me of new readings”. The preference is stored locally per patient and asks for Notification permission only on user action. Notifications appear while the profile tab is open (Socket.io-connected), using the service worker when available and falling back to `new Notification`. The existing in-app toast and unread badge remain. This requires HTTPS (or `localhost`).
 
+## Contributors and external readings
+
+- Each patient has a unique 6-character contribution code stored on `Patient.contributionCode`. The owner sees it (with a QR for `/contribute/<code>`, copy, share, download, regenerate, and an on/off switch) in patient settings.
+- Redeeming a code requires an account. Wrong codes are rate-limited per account and per IP (5 attempts per 15 minutes, then a temporary lock) and always return the same response so codes cannot be probed. `/contribute/*` is `noindex` and excluded from the sitemap, robots, and the service-worker page cache.
+- Joining creates a `PatientContributor` row. Contributors can view the full patient profile (readings, charts, stats, insulin, notes, PDF) even when it is private, and add readings with the existing manual form, camera, upload, and batch entry.
+- Readings added by contributors have `addedById` and `externalStatus: "pending"`. The owner approves or rejects them individually or in bulk. Pending readings are labeled with the contributor's name everywhere (owner, public profile, contributor view, PDF). Approved readings lose the label except for a small owner-only "External, approved by you" badge. Rejected readings can be kept (hidden from the public profile, charts, stats, and PDF) or deleted permanently.
+- Contributors can edit or delete only their own pending readings; the owner can always edit or delete. Removing a contributor ends their access immediately (including open sockets) while keeping their existing readings.
+- Contributors can use the patient's active insulin types or propose a new one (saved with `proposed: true` and attached to that reading). When the owner approves a reading that uses a proposed type, the UI asks whether to add it to the patient's insulin list or keep the name on that reading only.
+- An "Exclude external readings" toggle on the profile recalculates charts, stats, GMI, and the PDF for every viewer; the PDF states whether external readings were included.
+- `ActivityLog` powers the per-patient Activity tab (plain-language timeline, filtered by person and action, times in the patient's timezone).
+
+## Web Push notifications
+
+- Push uses VAPID (`web-push`) with `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT`. Subscriptions are stored in `PushSubscription` per user/device.
+- Handlers live in `public/push-sw.js`; the generated service worker loads it with a single `importScripts` line. Tapping a notification opens the patient's profile (pending readings for the owner, the profile for contributors).
+- The owner can be notified about contributor additions/edits/deletions; contributors can be notified about approvals/rejections. Both types can be toggled in account settings, and a dismissible dashboard prompt asks for permission in context.
+- On every app load with notification permission granted, the client compares the existing subscription's `applicationServerKey` with the current VAPID public key and silently renews subscriptions that are missing, expired, or bound to an old key (the old endpoint is removed server-side and the new one stored). The server also deletes a subscription when the push service returns 404 or 410.
+- Requires HTTPS. Android Chrome and installed iOS/iPadOS 16.4+ PWAs are supported; unsupported browsers simply hide the prompt.
+
 ## PWA, offline, and install
 
 - `src/app/manifest.ts` declares the app name **Sokra**, `start_url: "/dashboard"`, standalone display, Arabic-first metadata, 192/512 icons plus maskable 192/512 icons.
-- `scripts/build-sw.mjs` runs after `next build`, walks the hashed `.next/static` output, and writes `public/sw.js`. It precaches `/_next/static`, fonts, icons, offline fallback, OpenCV.js, both OCR workers, and the fallback Tesseract worker/WASM/`ssd`/`eng` assets. Do not hand-edit `public/sw.js`.
+- `scripts/build-sw.mjs` runs after `next build`, walks the hashed `.next/static` output, and writes `public/sw.js`. It precaches `/_next/static`, fonts, icons, and the offline fallback. OpenCV.js, the OCR workers, and the Tesseract worker/WASM/`ssd`/`eng` assets are listed as runtime assets: they are validated during the build but excluded from the install precache. Do not hand-edit `public/sw.js`.
 - Navigation responses are network-first and cached only for the explicit allowlist `/`, `/about`, `/terms`, `/privacy`, and an empty `/dashboard` shell (with at most a `lang` query). `/profile/*`, `/admin/*`, `/settings`, `/contribute/*`, `/login`, `/signup`, any other query-bearing dashboard page, and RSC payloads are never cached. `/api`, `/socket.io`, `/__internal`, and the manifest are excluded.
 - The `/dashboard` install shell is fetched with `credentials: "omit"`, so the cached shell never contains a signed-in user's data.
 - On logout and account deletion, the client posts `CLEAR_PAGE_CACHES` to the worker and also deletes every `sokra-pages-*` cache directly. The worker version includes the build ID and timestamp, so each build replaces old page caches.
-- Static assets, fonts, icons, OpenCV.js, both OCR workers, and the Tesseract fallback models are precached, so OCR continues to work offline in a camera/upload tab that is already open. The profile and batch HTML itself is never stored, so those pages cannot be reopened from the cache while offline.
+- The OCR assets live in `sokra-ocr-${VERSION}`: `/opencv/`, `/ocr/`, `/tesseract/`, and `/traineddata/` requests are cache-first, filled from the network on first use. Camera and upload screens show a localized “Preparing camera reader…” state while they load. After that first load, OCR works offline in any camera/upload tab. The profile and batch HTML itself is never stored, so those pages cannot be reopened from the cache while offline.
 - The header install button and dashboard banner use `beforeinstallprompt` on Chromium; iOS Safari gets a Share → Add to Home Screen sheet. Both hide in standalone mode or after the banner is dismissed (`localStorage`). A waiting service worker triggers a “new version available” toast with a refresh action.
 - `/sw.js` and `/manifest.webmanifest` are served with `Cache-Control: no-cache, no-store, must-revalidate` from `next.config.ts`; `/sw.js` also allows scope `/`.
 - **HTTPS is required** for service-worker registration, installability, camera, and notifications on a VPS (Nginx + Certbot below). `localhost` is the development exception.
@@ -313,16 +363,21 @@ GMI uses `3.31 + 0.02392 × mean glucose (mg/dL)` and notes that enough readings
 
 ## OCR and camera notes
 
-- **Primary nine/seven-segment decoder:** a deterministic Web Worker performs grayscale normalization, Bradley-style integral adaptive thresholding, small-blob removal, row/column projection, digit-box extraction, skew-aware sampling of the seven zones, lookup decoding, HI/LO handling, date/time validation, and per-digit confidence. The overall field confidence is the lowest digit confidence.
+- **Primary seven-segment decoder:** a deterministic Web Worker performs grayscale normalization, Bradley-style integral adaptive thresholding, component cleanup, row/column projection, digit-box tightening (nearby `MEM`/`mg/dL` labels no longer inflate digit boxes), row splitting by box centers, skew-aware sampling of the seven zones, lookup decoding, HI/LO handling, date/time validation, and per-digit confidence. All thresholds and sizes scale with the frame size or local brightness; there are no per-photo positions. The overall field confidence is the lowest digit confidence.
+- **Generalized layout:** the decoder decodes every text row, treats the tallest row as the glucose value, and searches smaller rows for a date and a 12-hour or 24-hour time (with or without a meridiem). A rightmost 4-digit group is treated as a time, not a date, so a partially lost date cannot be replaced by the clock. Each patient can choose the meter date order (`M-D` / `D-M`, defaulting to the On Call Plus `M-D`) in patient details; the choice is stored, exported, and used when interpreting the reading.
 - **OpenCV.js tracker:** `@techstark/opencv-js` is loaded lazily in its own Web Worker on camera/upload screens. It uses grayscale/Canny/adaptive thresholding, `findContours`, `approxPolyDP`, LCD-specific scoring (bright interior, darker surround, aspect, digit blobs), `calcOpticalFlowPyrLK` tracking with EMA smoothing, and `getPerspectiveTransform`/`warpPerspective`. Detection is capped near 12 FPS and the segment decoder runs at ~5 FPS with frame skipping and 3-of-5 voting. In the production fake-camera test on desktop Chrome, the live pipeline sustained ~11 FPS; a segment decode took about 25 ms. The UI displays the live worker FPS, and slow devices skip frames rather than blocking preview.
 - **Manual override:** all four detected corners remain draggable. Adjusting a corner pauses auto-tracking/capture; “Auto detect” resumes it. With no detection, the saved manual rectangle is used.
 - **Camera controls:** cycles all `videoinput` devices with exact `deviceId`, remembers the last camera, mirrors only front-camera previews, requests 1920×1080 with continuous focus, captures with `ImageCapture.grabFrame` where available, and exposes torch/zoom when supported.
 - **Crop geometry:** physical LTR left/top/width/height math, pointer capture, object-fit mapping, mirror conversion, and per-camera persistence. Unit tests cover RTL-independent pointer math, mirroring, cover/contain offsets, and native-pixel mapping.
 - **Debug:** tap the confidence badge five times to view the processed mask, detected boxes, and lit a–g segments.
-- **Fixtures:** `tests/fixtures/meter/` accepts real photos named like `136_12-02_12-29PM.jpg`; `npm test` reports value/date/time accuracy. The five committed fixtures are synthetic (straight, glare/rotation, HI, LO) because no real meter photos were present in the repository; all five currently decode correctly.
+- **Synthetic fixtures:** the five committed synthetic meters in `tests/fixtures/meter/` are named `<value>_<MM>-<DD>_<H>-<MM><AM|PM>.<ext>` (straight, glare/rotation, HI, LO). `npm test` decodes them through the real worker path and reports value/date/time accuracy: currently **5/5 value, 5/5 date, 5/5 time, 5/5 full**.
+- **Real fixtures and accuracy:** the 12 shipped meter photos live in `tests/fixtures/meter/real/` with human-confirmed `labels.json` (`dateFormat: "M-D"`); two overexposed photos are marked `exclude` because no human can read the value reliably. `npm run ocr:accuracy` runs the full detect → perspective warp → recognize pipeline on every readable photo, generates nine variations per photo (rotate ±15°, perspective, 2 px blur, noise, brightness 0.78×, contrast 1.35×, JPEG quality 40, downscale 45%) and runs the same pipeline, and prints separate value/date/time accuracy plus the debug fields behind failures. Results on this photo set (10 readable photos, 7 with date/time labels):
+  - Originals: primary decoder **2/10 value, 2/7 date, 2/7 time, 1/10 full**; hybrid with Tesseract fallback **3/10 value, 2/7 date, 2/7 time, 1/10 full**. One photo decodes all three fields correctly.
+  - Variations: value stays at 1–2/10 across all nine variations; date peaks at 2/7 (rotation ±15°, perspective, blur, downscale) and time peaks at 2/7 (brightness, JPEG).
+  - The limiting factor is the photos, not the crop math: six photos have glare or overexposure that physically erases segments (the mask shows whole digits missing), one has the date's leading digit cut by the crop, and the clean photo decodes fully. Tesseract's print models cannot read this LCD font at all (it returned empty or wrong low-confidence values), so the custom decoder is the real path; low-confidence results are flagged in the UI for manual review. The live camera path, with controlled lighting and 3-of-5 voting, is the intended high-accuracy path.
 - **Fallback:** Tesseract remains available only when the primary decoder cannot produce a validated result. Its `eng`/`ssd` assets stay self-hosted.
 - To swap in a future extractor, implement `ReadingExtractor` in `src/lib/ocr/types.ts`; UI code only depends on that contract.
-- Camera and OCR require HTTPS in production (or `localhost` in development). OpenCV.js and both OCR workers are precached by the service worker for offline use.
+- Camera and OCR require HTTPS in production (or `localhost` in development). OpenCV.js and the OCR workers are runtime-cached on first use; offline OCR works after that first load.
 
 ## PDF notes
 
@@ -393,12 +448,17 @@ PORT=3000
 HOSTNAME="127.0.0.1"
 ANALYTICS_SALT="<a different openssl rand -hex 32 secret>"
 ADMIN_EMAILS="owner@example.com"
+VAPID_PUBLIC_KEY="<npx web-push generate-vapid-keys --json>"
+VAPID_PRIVATE_KEY="<same command>"
+VAPID_SUBJECT="mailto:you@example.com"
 ```
 
 - `DATABASE_URL` is absolute and outside the build directory.
 - `NEXT_PUBLIC_APP_URL` is used at build time for metadata; set it before `npm run build`.
-- `ANALYTICS_SALT` must be a new secret; changing it resets the ability to correlate hashed visitors across the change.
+- `ANALYTICS_SALT` must be a new secret (at least 16 characters); changing it resets the ability to correlate hashed visitors across the change.
 - `ADMIN_EMAILS` is a comma-separated allowlist for `/admin/analytics`. Leave it empty to disable admin analytics access entirely.
+- Do not wrap values in extra quotes in a hosting panel. `src/lib/env.ts` rejects literal quote characters and validates the variables above before the build and at startup, naming the offending variable.
+- `VAPID_*` enables Web Push. Generate a fresh pair with `npx web-push generate-vapid-keys --json`; leave all three empty to disable push.
 - Binding to `127.0.0.1` keeps Node behind Nginx. Do not expose port 3000.
 - Change the demo password or skip seeding in production.
 
@@ -414,6 +474,8 @@ npx prisma migrate deploy
 # npm run db:seed
 npm run build          # Next.js + dist-server/server.cjs + public/sw.js
 ```
+
+`prisma migrate deploy` applies the pending `20261202204229_patient_date_format` migration, which adds `Patient.dateFormat` (`"MD"` by default) for the new meter date-order setting. `npm run build` also copies OpenCV.js (~13 MB) into `public/opencv`, bundles the OCR workers into `public/ocr`, and validates that the runtime OCR assets exist; the service worker does not precache them.
 
 ### 5. Start with PM2
 
@@ -532,9 +594,13 @@ This release adds four migrations:
 - `20261202153710_patient_timezone` — adds `Patient.timezone` with default `Africa/Cairo`.
 - `20261202165543_analytics_and_signup_attribution` — adds the `Visit` analytics table and `User.signupUtm*` attribution columns.
 
+Contributors and Web Push add:
+
+- `patient_contributors_and_external_readings` — adds `Patient.contributionCode`/`contributionsEnabled`, `PatientContributor`, `Reading.addedById`/`externalStatus`, `InsulinType.proposed`, `ActivityLog`, `PushSubscription`, and the per-user notification preferences.
+
 Apply them with `npx prisma migrate deploy` (ideally after a backup), then `npm ci`, `npm run build`, and `pm2 restart sokra --update-env`. No manual SQL is needed. Existing users have no signup attribution; local browser data is migrated on read (missing timezone defaults to `Africa/Cairo`, missing archive flag to `false`).
 
-Add `ANALYTICS_SALT` and `ADMIN_EMAILS` to the production `.env` before restarting. `NEXT_PUBLIC_APP_URL` must be the real HTTPS origin before the build so canonical URLs, sitemap entries, and Open Graph images are correct.
+Add `ANALYTICS_SALT`, `ADMIN_EMAILS`, and the three `VAPID_*` values to the production `.env` before restarting (or leave `VAPID_*` empty to disable push). `NEXT_PUBLIC_APP_URL` must be the real HTTPS origin before the build so canonical URLs, sitemap entries, and Open Graph images are correct.
 
 ### Production checklist
 

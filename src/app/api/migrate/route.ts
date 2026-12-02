@@ -44,6 +44,7 @@ export async function POST(request: Request) {
                 diabetesType: localPatient.diabetesType ?? null,
                 preferredUnit: localPatient.preferredUnit,
                 timezone: localPatient.timezone,
+                dateFormat: localPatient.dateFormat,
                 isPublic: false,
               },
               include: { insulinTypes: true },

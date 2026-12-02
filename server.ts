@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { getEnv } from "./src/lib/env";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import next from "next";
@@ -9,9 +10,10 @@ import type { PatientEventInput } from "./src/lib/socket-events";
 
 process.env.SOKRA_INTERNAL_SECRET ||= randomBytes(32).toString("hex");
 
+const env = getEnv();
 const dev = process.env.NODE_ENV !== "production";
 const hostname = process.env.HOSTNAME || "0.0.0.0";
-const port = Number(process.env.PORT || 3000);
+const port = env.PORT;
 const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
 const prisma = new PrismaClient();
@@ -20,6 +22,9 @@ const ALLOWED_EVENTS = new Set([
   "reading:created",
   "reading:updated",
   "reading:deleted",
+  "readings:reviewed",
+  "contributor:removed",
+  "contributors:changed",
   "profile:privacy",
   "profile:updated",
   "profile:deleted",
@@ -76,7 +81,18 @@ async function main() {
       if (!socketIds) return;
       for (const socketId of socketIds) {
         const socket = io.sockets.sockets.get(socketId);
-        if (socket && socket.data.isOwner !== true) {
+        if (socket && socket.data.isOwner !== true && socket.data.isContributor !== true) {
+          setTimeout(() => socket.disconnect(true), 150);
+        }
+      }
+    }
+
+    if (event.type === "contributor:removed") {
+      const socketIds = io.sockets.adapter.rooms.get(room);
+      if (!socketIds) return;
+      for (const socketId of socketIds) {
+        const socket = io.sockets.sockets.get(socketId);
+        if (socket && socket.data.userId === event.userId) {
           setTimeout(() => socket.disconnect(true), 150);
         }
       }
@@ -149,7 +165,13 @@ async function main() {
       "join",
       async (
         payload: { patientId?: string },
-        acknowledge?: (value: { ok: boolean; error?: string; isPublic?: boolean; isOwner?: boolean }) => void,
+        acknowledge?: (value: {
+          ok: boolean;
+          error?: string;
+          isPublic?: boolean;
+          isOwner?: boolean;
+          isContributor?: boolean;
+        }) => void,
       ) => {
           const now = Date.now();
           joinAttempts.push(now);
@@ -172,7 +194,17 @@ async function main() {
             return;
           }
           const isOwner = socket.data.userId === patient.ownerId;
-          if (!patient.isPublic && !isOwner) {
+          let isContributor = false;
+          if (!isOwner && typeof socket.data.userId === "string") {
+            const contributor = await prisma.patientContributor.findUnique({
+              where: {
+                patientId_userId: { patientId, userId: socket.data.userId },
+              },
+              select: { removedAt: true },
+            });
+            isContributor = Boolean(contributor && !contributor.removedAt);
+          }
+          if (!patient.isPublic && !isOwner && !isContributor) {
             acknowledge?.({ ok: false, error: "forbidden" });
             return;
           }
@@ -182,7 +214,8 @@ async function main() {
           socket.join(`patient:${patientId}`);
           socket.data.patientId = patientId;
           socket.data.isOwner = isOwner;
-          acknowledge?.({ ok: true, isPublic: patient.isPublic, isOwner });
+          socket.data.isContributor = isContributor;
+          acknowledge?.({ ok: true, isPublic: patient.isPublic, isOwner, isContributor });
       },
     );
 

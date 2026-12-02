@@ -1,4 +1,4 @@
-import type { SpecialValue } from "@/types/domain";
+import type { DateFormat, SpecialValue } from "@/types/domain";
 import { normalizeReadingValue } from "@/lib/glucose";
 import { getZonedParts, zonedWallTimeToUtc } from "@/lib/timezone";
 
@@ -45,19 +45,21 @@ export function parseMeterValue(raw: string): {
   return { value: threeDigit ?? candidates[0]!, special: null };
 }
 
-export function parseMeterDate(raw: string): MeterDateParts | null {
+export function parseMeterDate(raw: string, format: DateFormat = "MD"): MeterDateParts | null {
   const normalized = raw.trim();
   const separated = normalized.match(/(\d{1,2})\s*[-/.]\s*(\d{1,2})/);
   let month: number;
   let day: number;
   if (separated) {
-    month = Number(separated[1]);
-    day = Number(separated[2]);
+    const first = Number(separated[1]);
+    const second = Number(separated[2]);
+    month = format === "DM" ? second : first;
+    day = format === "DM" ? first : second;
   } else {
     const digits = normalized.replace(/\D/g, "");
     if (digits.length !== 4) return null;
-    month = Number(digits.slice(0, 2));
-    day = Number(digits.slice(2, 4));
+    month = Number(format === "DM" ? digits.slice(2, 4) : digits.slice(0, 2));
+    day = Number(format === "DM" ? digits.slice(0, 2) : digits.slice(2, 4));
   }
   if (!Number.isInteger(month) || !Number.isInteger(day)) return null;
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;

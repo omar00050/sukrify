@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { CropOverlay } from "@/components/ocr/crop-overlay";
 import { Spinner } from "@/components/ui/spinner";
+import type { DateFormat } from "@/types/domain";
 
 type CameraStatus = "starting" | "ready" | "error" | "stopped";
 type TrackingStatus = "idle" | "searching" | "locked";
@@ -44,24 +45,53 @@ const CAMERA_REQUEST = {
   height: { ideal: 1080 },
 } as const;
 
+function formatClockLabel(
+  time: { hour: number; minute: number; hasMeridiem: boolean } | null | undefined,
+  meridiem: "AM" | "PM" | null | undefined,
+  raw: string,
+): string {
+  if (time) {
+    const suffix = meridiem ?? (time.hasMeridiem ? raw.match(/(AM|PM)/i)?.[1]?.toUpperCase() : null);
+    if (suffix === "AM" || suffix === "PM") {
+      const hour = time.hour % 12 || 12;
+      return `${hour}:${String(time.minute).padStart(2, "0")} ${suffix}`;
+    }
+    return `${time.hour}:${String(time.minute).padStart(2, "0")}`;
+  }
+  const digits = raw.replace(/\D/g, "");
+  const suffix = raw.match(/(AM|PM)/i)?.[1]?.toUpperCase();
+  if (digits.length === 4) {
+    return `${Number(digits.slice(0, 2))}:${digits.slice(2)}${suffix ? ` ${suffix}` : ""}`;
+  }
+  if (digits.length === 3) {
+    return `${Number(digits.slice(0, 1))}:${digits.slice(1)}${suffix ? ` ${suffix}` : ""}`;
+  }
+  return raw;
+}
+
 function formatReadingLabel(
   value: number | null,
   special: string | null,
   dateRaw: string,
   timeRaw: string,
+  time?: { hour: number; minute: number; hasMeridiem: boolean } | null,
+  meridiem?: "AM" | "PM" | null,
 ): string {
   const valueLabel = special ?? (value == null ? "" : String(value));
   const date =
     /^\d{4}$/.test(dateRaw) ? `${dateRaw.slice(0, 2)}-${dateRaw.slice(2)}` : dateRaw;
-  return [valueLabel, date, timeRaw].filter(Boolean).join(" · ");
+  const clock = formatClockLabel(time, meridiem, timeRaw);
+  return [valueLabel, date, clock].filter(Boolean).join(" · ");
 }
 
 export function MeterCamera({
   onCapture,
   capturedCount,
+  dateFormat,
 }: {
   onCapture: (blob: Blob) => void;
   capturedCount: number;
+  dateFormat: DateFormat;
 }) {
   const t = useTranslations("Batch");
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -481,6 +511,7 @@ export function MeterCamera({
           new Uint8Array(buffer),
           width,
           height,
+          { dateFormat },
         );
         if (cancelled || manualOverrideRef.current) return;
         if (result.value == null && !result.special) {
@@ -492,6 +523,8 @@ export function MeterCamera({
           result.special,
           result.dateRaw,
           result.timeRaw,
+          result.time,
+          result.meridiem,
         );
         const low = result.confidence < 55;
         setLiveReading({
@@ -720,7 +753,7 @@ export function MeterCamera({
               </span>
               <span className="numeric rounded-full bg-black/55 px-2 py-1 text-[9px] text-white/80 backdrop-blur">
                 {detectorLoading
-                  ? t("detectorLoading")
+                  ? t("preparingReader")
                   : `${detectorFps} fps`}
               </span>
             </div>

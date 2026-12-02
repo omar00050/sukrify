@@ -24,6 +24,8 @@ export function LatestReadingCard({
   timeZone,
   canManage,
   onAdd,
+  role,
+  currentUserId,
 }: {
   reading: ReadingDTO | null;
   unit: "mg/dL" | "mmol/L";
@@ -31,10 +33,13 @@ export function LatestReadingCard({
   timeZone: string;
   canManage: boolean;
   onAdd: () => void;
+  role?: "owner" | "contributor" | "viewer";
+  currentUserId?: string | null;
 }) {
   const t = useTranslations("Profile");
   const tContext = useTranslations("Context");
   const tCharts = useTranslations("Charts");
+  const tExternal = useTranslations("External");
 
   if (!reading) {
     return (
@@ -136,6 +141,26 @@ export function LatestReadingCard({
           </span>
         ) : null}
       </div>
+
+      {reading.externalStatus === "pending" ? (
+        <p className="relative mt-3 inline-flex flex-wrap items-center gap-x-1.5 rounded-md border border-status-high/20 bg-status-highSoft/60 px-2.5 py-1.5 text-[10px] font-medium text-status-high">
+          <span>{tExternal("pendingLabel")}</span>
+          {reading.addedByName ? (
+            <span className="font-normal">· {tExternal("byName", { name: reading.addedByName })}</span>
+          ) : null}
+        </p>
+      ) : reading.externalStatus === "approved" && role === "owner" ? (
+        <p className="relative mt-3 inline-flex flex-wrap items-center gap-x-1.5 rounded-md border border-border/60 bg-muted/40 px-2.5 py-1.5 text-[10px] text-muted-foreground">
+          <span>{tExternal("approvedBadge")}</span>
+          {reading.addedByName ? (
+            <span>· {tExternal("byName", { name: reading.addedByName })}</span>
+          ) : null}
+        </p>
+      ) : reading.externalStatus === "rejected" && role !== "viewer" ? (
+        <p className="relative mt-3 inline-flex items-center rounded-md border border-destructive/20 bg-destructive/[0.06] px-2.5 py-1.5 text-[10px] font-medium text-destructive">
+          {tExternal("rejectedBadge")}
+        </p>
+      ) : null}
 
       {reading.insulinDoses.length > 0 || reading.note ? (
         <div className="relative mt-5 space-y-3 border-t border-border/60 pt-4">

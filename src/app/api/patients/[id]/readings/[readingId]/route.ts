@@ -3,27 +3,53 @@ import {
   getRequestClientId,
   handleApiError,
   readJson,
-  requireOwnedPatient,
+  requirePatientAccess,
   requireUser,
 } from "@/lib/api";
 import { prisma } from "@/lib/db";
+import { logActivity } from "@/lib/activity";
+import { canEditReading } from "@/lib/access";
+import { contributorDisplayName } from "@/lib/contributors";
+import type { ActivityReadingSnapshot } from "@/types/domain";
+import { sendPushToUser } from "@/lib/push";
+import { externalReadingChangedMessage } from "@/lib/push-messages";
 import { emitPatientEvent } from "@/lib/socket-events";
 import { readingInclude, toReadingDTO } from "@/lib/serializers";
 import { readingInputSchema } from "@/lib/validation";
 
 type RouteContext = { params: Promise<{ id: string; readingId: string }> };
 
-async function getOwnedReading(userId: string, patientId: string, readingId: string) {
-  await requireOwnedPatient(userId, patientId);
+function snapshot(reading: {
+  value: number;
+  special: string | null;
+  measuredAt: Date;
+  context: string | null;
+  note: string | null;
+}): ActivityReadingSnapshot {
+  return {
+    value: reading.value,
+    special: reading.special as ActivityReadingSnapshot["special"],
+    measuredAt: reading.measuredAt.toISOString(),
+    context: reading.context as ActivityReadingSnapshot["context"],
+    note: reading.note,
+  };
+}
+
+async function getAccessibleReading(
+  user: { id: string; name?: string | null; email?: string | null },
+  patientId: string,
+  readingId: string,
+) {
+  const access = await requirePatientAccess(user.id, patientId);
   const reading = await prisma.reading.findFirst({
     where: { id: readingId, patientId },
-    select: {
-      id: true,
-      insulinDoses: { select: { insulinTypeId: true } },
-    },
+    include: readingInclude,
   });
   if (!reading) throw new ApiError(404, "not_found");
-  return reading;
+  if (!canEditReading(access.role, user.id, reading)) {
+    throw new ApiError(403, "forbidden");
+  }
+  return { ...access, reading };
 }
 
 async function verifyInsulinTypes(
@@ -47,7 +73,11 @@ export async function PATCH(request: Request, context: RouteContext) {
   try {
     const user = await requireUser();
     const { id: patientId, readingId } = await context.params;
-    const existing = await getOwnedReading(user.id, patientId, readingId);
+    const { patient, role, reading: existing } = await getAccessibleReading(
+      user,
+      patientId,
+      readingId,
+    );
     const reading = await readJson(request, readingInputSchema);
     const allowedArchivedTypeIds = new Set(
       existing.insulinDoses.map((dose) => dose.insulinTypeId),
@@ -77,11 +107,51 @@ export async function PATCH(request: Request, context: RouteContext) {
     });
 
     const dto = toReadingDTO(updated);
+    const actorName = contributorDisplayName({ name: user.name, email: user.email });
+
+    if (existing.externalStatus) {
+      await logActivity({
+        patientId,
+        actorId: user.id,
+        actorName,
+        type: "reading_edited",
+        data: {
+          readingId,
+          before: snapshot(existing),
+          after: snapshot(updated),
+        },
+      });
+    }
+
     await emitPatientEvent(patientId, {
       type: "reading:updated",
       reading: dto,
       originClientId: getRequestClientId(request),
     });
+
+    if (role === "contributor") {
+      const owner = await prisma.user.findUnique({
+        where: { id: patient.ownerId },
+        select: { locale: true, notifyContributorActivity: true },
+      });
+      const patientRecord = await prisma.patient.findUnique({
+        where: { id: patientId },
+        select: { displayName: true },
+      });
+      if (owner?.notifyContributorActivity && patientRecord) {
+        await sendPushToUser(
+          patient.ownerId,
+          externalReadingChangedMessage({
+            locale: owner.locale,
+            patientName: patientRecord.displayName,
+            actorName,
+            action: "edited",
+            profileUrl: `/profile/${patientId}?pending=1`,
+          }),
+        );
+      }
+    }
+
     return Response.json({ reading: dto });
   } catch (error) {
     return handleApiError(error);
@@ -92,13 +162,56 @@ export async function DELETE(request: Request, context: RouteContext) {
   try {
     const user = await requireUser();
     const { id: patientId, readingId } = await context.params;
-    await getOwnedReading(user.id, patientId, readingId);
+    const { patient, role, reading } = await getAccessibleReading(user, patientId, readingId);
+    const dto = toReadingDTO(reading);
+
     await prisma.reading.delete({ where: { id: readingId } });
+
+    if (reading.externalStatus) {
+      await logActivity({
+        patientId,
+        actorId: user.id,
+        actorName: contributorDisplayName({ name: user.name, email: user.email }),
+        type: "reading_deleted",
+        data: {
+          readingId,
+          value: reading.value,
+          special: reading.special as "HI" | "LO" | null,
+          measuredAt: reading.measuredAt.toISOString(),
+        },
+      });
+    }
+
     await emitPatientEvent(patientId, {
       type: "reading:deleted",
       readingId,
+      reading: dto,
       originClientId: getRequestClientId(request),
     });
+
+    if (role === "contributor") {
+      const owner = await prisma.user.findUnique({
+        where: { id: patient.ownerId },
+        select: { locale: true, notifyContributorActivity: true },
+      });
+      const patientRecord = await prisma.patient.findUnique({
+        where: { id: patientId },
+        select: { displayName: true },
+      });
+      if (owner?.notifyContributorActivity && patientRecord) {
+        await sendPushToUser(
+          patient.ownerId,
+          externalReadingChangedMessage({
+            locale: owner.locale,
+            patientName: patientRecord.displayName,
+            actorName: contributorDisplayName({ name: user.name, email: user.email }),
+            action: "deleted",
+            profileUrl: `/profile/${patientId}?pending=1`,
+          }),
+        );
+      }
+    }
+
     return Response.json({ ok: true });
   } catch (error) {
     return handleApiError(error);

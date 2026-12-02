@@ -1,4 +1,5 @@
 import type { SevenSegmentResult } from "@/lib/ocr/seven-segment/decoder";
+import type { DateFormat } from "@/types/domain";
 
 interface PendingRequest {
   resolve: (value: { result: SevenSegmentResult; processingMs: number }) => void;
@@ -47,7 +48,11 @@ export async function decodeSevenSegmentFrame(
   gray: Uint8Array,
   width: number,
   height: number,
-  { debug = false, timeoutMs = 12_000 }: { debug?: boolean; timeoutMs?: number } = {},
+  {
+    debug = false,
+    timeoutMs = 12_000,
+    dateFormat = "MD",
+  }: { debug?: boolean; timeoutMs?: number; dateFormat?: DateFormat } = {},
 ): Promise<{ result: SevenSegmentResult; processingMs: number }> {
   const instance = getWorker();
   const id = ++requestId;
@@ -59,7 +64,7 @@ export async function decodeSevenSegmentFrame(
     }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
     instance.postMessage(
-      { id, width, height, data: copy.buffer, debug },
+      { id, width, height, data: copy.buffer, debug, dateFormat },
       [copy.buffer],
     );
   });

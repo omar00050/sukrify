@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getClientIp, rateLimit } from "@/lib/rate-limit";
+import { resolvePatientRole } from "@/lib/access";
 
 export class ApiError extends Error {
   status: number;
@@ -78,6 +79,24 @@ export async function requireOwnedPatient(userId: string, patientId: string) {
   });
   if (!patient) throw new ApiError(404, "not_found");
   return patient;
+}
+
+export async function requirePatientAccess(userId: string, patientId: string) {
+  const patient = await prisma.patient.findUnique({
+    where: { id: patientId },
+    select: { id: true, ownerId: true, isPublic: true, contributionsEnabled: true },
+  });
+  if (!patient) throw new ApiError(404, "not_found");
+  if (patient.ownerId === userId) {
+    return { patient, role: "owner" as const };
+  }
+  const contributor = await prisma.patientContributor.findUnique({
+    where: { patientId_userId: { patientId, userId } },
+    select: { userId: true, removedAt: true },
+  });
+  const role = resolvePatientRole(userId, patient, contributor);
+  if (!role) throw new ApiError(404, "not_found");
+  return { patient, role };
 }
 
 export function enforceRateLimit(

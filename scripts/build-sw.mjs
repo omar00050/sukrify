@@ -47,6 +47,9 @@ const publicAssets = [
   "/fonts/IBMPlexSansArabic-SemiBold.ttf",
   "/fonts/IBMPlexSansArabic-Bold.ttf",
   "/fonts/Inter-Variable.ttf",
+];
+
+const runtimeAssets = [
   "/tesseract/worker.min.js",
   "/tesseract/tesseract-core.wasm.js",
   "/tesseract/tesseract-core-simd.wasm.js",
@@ -75,7 +78,7 @@ export function renderServiceWorker(template, { version, precache }) {
 
 export async function buildServiceWorker() {
   const missing = [];
-  for (const asset of publicAssets) {
+  for (const asset of [...publicAssets, ...runtimeAssets]) {
     if (!(await exists(path.join(publicDir, asset.replace(/^\//, ""))))) {
       missing.push(asset);
     }

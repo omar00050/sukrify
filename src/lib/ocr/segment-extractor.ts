@@ -75,6 +75,7 @@ export async function extractSevenSegment({
   image,
   timeZone,
   signal,
+  dateFormat = "MD",
   onProgress,
 }: ReadingExtractorInput): Promise<ReadingExtraction> {
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
@@ -87,7 +88,7 @@ export async function extractSevenSegment({
     frame.gray,
     frame.width,
     frame.height,
-    { debug: true },
+    { debug: true, dateFormat },
   );
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   onProgress?.({ stage: "parsing", progress: 0.62 });

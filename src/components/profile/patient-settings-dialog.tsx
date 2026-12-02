@@ -16,6 +16,7 @@ import type { DataRepository } from "@/lib/data/repository";
 import { DataError } from "@/lib/data/errors";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { PatientFormDialog } from "@/components/patients/patient-form-dialog";
+import { ContributorAccessSection } from "@/components/contributors/contributor-access-section";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -169,6 +170,9 @@ export function PatientSettingsDialog({
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     <Badge variant="secondary">{patient.preferredUnit}</Badge>
                     <Badge variant="secondary">{patient.timezone}</Badge>
+                    <Badge variant="secondary">
+                      {patient.dateFormat === "DM" ? "D-M" : "M-D"}
+                    </Badge>
                     {patient.birthYear ? <Badge variant="secondary">{patient.birthYear}</Badge> : null}
                     {patient.diabetesType ? (
                       <Badge variant="secondary">{tDiabetes(patient.diabetesType)}</Badge>
@@ -216,6 +220,13 @@ export function PatientSettingsDialog({
               </div>
             </section>
 
+            <ContributorAccessSection
+              active={open}
+              patient={patient}
+              repository={repository}
+              onPatientChange={onPatientChange}
+            />
+
             <section className="rounded-xl border border-border/75 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -237,7 +248,7 @@ export function PatientSettingsDialog({
                 <div className="mt-3 space-y-3">
                   <ul className="space-y-1.5">
                     {patient.insulinTypes
-                      .filter((type) => !type.archived)
+                      .filter((type) => !type.archived && !type.proposed)
                       .map((type) => (
                         <li
                           key={type.id}
@@ -269,7 +280,7 @@ export function PatientSettingsDialog({
                         </li>
                       ))}
                   </ul>
-                  {patient.insulinTypes.some((type) => !type.archived) ? null : (
+                  {patient.insulinTypes.some((type) => !type.archived && !type.proposed) ? null : (
                     <p className="rounded-lg bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
                       {tPatient("noActiveInsulinTypes")}
                     </p>

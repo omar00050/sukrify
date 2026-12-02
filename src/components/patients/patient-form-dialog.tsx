@@ -5,12 +5,13 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import type { DataRepository } from "@/lib/data/repository";
 import type {
+  DateFormat,
   DiabetesType,
   GlucoseUnit,
   PatientInput,
   PatientSummary,
 } from "@/types/domain";
-import { DIABETES_TYPES, GLUCOSE_UNITS } from "@/types/domain";
+import { DATE_FORMATS, DIABETES_TYPES, GLUCOSE_UNITS } from "@/types/domain";
 import { patientInputSchema } from "@/lib/validation";
 import { DEFAULT_TIMEZONE } from "@/lib/timezone";
 import { TimezoneSelect } from "@/components/patients/timezone-select";
@@ -67,6 +68,7 @@ export function PatientFormDialog({
   const [diabetesType, setDiabetesType] = useState<string>(NO_DIABETES);
   const [preferredUnit, setPreferredUnit] = useState<GlucoseUnit>("mg/dL");
   const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
+  const [dateFormat, setDateFormatState] = useState<DateFormat>("MD");
   const [isPublic, setIsPublic] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -78,6 +80,7 @@ export function PatientFormDialog({
     setDiabetesType(patient?.diabetesType ?? NO_DIABETES);
     setPreferredUnit(patient?.preferredUnit ?? "mg/dL");
     setTimezone(patient?.timezone ?? DEFAULT_TIMEZONE);
+    setDateFormatState(patient?.dateFormat ?? "MD");
     setIsPublic(patient?.isPublic ?? false);
   }, [open, patient]);
 
@@ -90,6 +93,7 @@ export function PatientFormDialog({
       diabetesType: diabetesType === NO_DIABETES ? null : (diabetesType as DiabetesType),
       preferredUnit,
       timezone,
+      dateFormat,
       isPublic: repository.mode === "remote" ? isPublic : false,
     };
     const parsed = patientInputSchema.safeParse(input);
@@ -192,6 +196,25 @@ export function PatientFormDialog({
               onChange={setTimezone}
             />
             <p className="text-[11px] leading-5 text-muted-foreground">{t("timezoneHint")}</p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="patient-date-format">{t("meterDateFormat")}</Label>
+            <Select
+              value={dateFormat}
+              onValueChange={(value) => setDateFormatState(value as DateFormat)}
+            >
+              <SelectTrigger id="patient-date-format">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DATE_FORMATS.map((format) => (
+                  <SelectItem key={format} value={format}>
+                    {format === "MD" ? t("dateFormatMD") : t("dateFormatDM")}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-[11px] leading-5 text-muted-foreground">{t("dateFormatHint")}</p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="patient-diabetes-type">{t("diabetesType")}</Label>

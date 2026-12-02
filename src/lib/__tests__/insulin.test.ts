@@ -9,6 +9,7 @@ const types: InsulinTypeDTO[] = [
     name: "NovoRapid",
     kind: "rapid",
     archived: false,
+    proposed: false,
     createdAt: "2026-01-01T00:00:00.000Z",
   },
   {
@@ -17,6 +18,7 @@ const types: InsulinTypeDTO[] = [
     name: "Old Lantus",
     kind: "long",
     archived: true,
+    proposed: false,
     createdAt: "2026-01-01T00:00:00.000Z",
   },
 ];
