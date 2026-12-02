@@ -12,6 +12,8 @@ import type {
 } from "@/types/domain";
 import { DIABETES_TYPES, GLUCOSE_UNITS } from "@/types/domain";
 import { patientInputSchema } from "@/lib/validation";
+import { DEFAULT_TIMEZONE } from "@/lib/timezone";
+import { TimezoneSelect } from "@/components/patients/timezone-select";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import {
   Dialog,
@@ -64,6 +66,7 @@ export function PatientFormDialog({
   const [birthYear, setBirthYear] = useState("");
   const [diabetesType, setDiabetesType] = useState<string>(NO_DIABETES);
   const [preferredUnit, setPreferredUnit] = useState<GlucoseUnit>("mg/dL");
+  const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
   const [isPublic, setIsPublic] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -74,6 +77,7 @@ export function PatientFormDialog({
     setBirthYear(patient?.birthYear ? String(patient.birthYear) : "");
     setDiabetesType(patient?.diabetesType ?? NO_DIABETES);
     setPreferredUnit(patient?.preferredUnit ?? "mg/dL");
+    setTimezone(patient?.timezone ?? DEFAULT_TIMEZONE);
     setIsPublic(patient?.isPublic ?? false);
   }, [open, patient]);
 
@@ -85,6 +89,7 @@ export function PatientFormDialog({
       birthYear: birthYear.trim() === "" ? null : Number(birthYear),
       diabetesType: diabetesType === NO_DIABETES ? null : (diabetesType as DiabetesType),
       preferredUnit,
+      timezone,
       isPublic: repository.mode === "remote" ? isPublic : false,
     };
     const parsed = patientInputSchema.safeParse(input);
@@ -178,6 +183,15 @@ export function PatientFormDialog({
                 </SelectContent>
               </Select>
             </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="patient-timezone">{t("timezone")}</Label>
+            <TimezoneSelect
+              id="patient-timezone"
+              value={timezone}
+              onChange={setTimezone}
+            />
+            <p className="text-[11px] leading-5 text-muted-foreground">{t("timezoneHint")}</p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="patient-diabetes-type">{t("diabetesType")}</Label>

@@ -23,12 +23,14 @@ export async function createTrendChartImage({
   readings,
   unit,
   locale,
+  timeZone,
   targetLabel,
   noDataLabel,
 }: {
   readings: ReadingDTO[];
   unit: GlucoseUnit;
   locale: AppLocale;
+  timeZone: string;
   targetLabel: string;
   noDataLabel: string;
 }): Promise<string> {
@@ -183,7 +185,7 @@ export async function createTrendChartImage({
     const time = first + (last - first) * ratio;
     const tickX = plotLeft + plotWidth * ratio;
     context.fillText(
-      formatDate(time, locale, { day: "numeric", month: "short" }),
+      formatDate(time, locale, timeZone, { day: "numeric", month: "short" }),
       tickX,
       plotBottom + 24,
     );

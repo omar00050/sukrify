@@ -1,5 +1,6 @@
 import type { SpecialValue } from "@/types/domain";
 import { normalizeReadingValue } from "@/lib/glucose";
+import { getZonedParts, zonedWallTimeToUtc } from "@/lib/timezone";
 
 export interface MeterDateParts {
   month: number;
@@ -112,14 +113,33 @@ export function parseMeterTime(raw: string): MeterTimeParts | null {
 export function inferMeterDate(
   date: MeterDateParts,
   time: MeterTimeParts,
+  timeZone: string,
   now = new Date(),
 ): { measuredAt: Date; assumedYear: boolean } {
-  let year = now.getFullYear();
-  let candidate = new Date(year, date.month - 1, date.day, time.hour, time.minute, 0, 0);
+  let year = getZonedParts(now, timeZone).year;
+  let candidate = zonedWallTimeToUtc(
+    {
+      year,
+      month: date.month,
+      day: date.day,
+      hour: time.hour,
+      minute: time.minute,
+    },
+    timeZone,
+  );
   let assumedYear = false;
   if (candidate.getTime() > now.getTime()) {
     year -= 1;
-    candidate = new Date(year, date.month - 1, date.day, time.hour, time.minute, 0, 0);
+    candidate = zonedWallTimeToUtc(
+      {
+        year,
+        month: date.month,
+        day: date.day,
+        hour: time.hour,
+        minute: time.minute,
+      },
+      timeZone,
+    );
     assumedYear = true;
   }
   return { measuredAt: candidate, assumedYear };

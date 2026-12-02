@@ -1,4 +1,11 @@
-import { format, isToday, isYesterday, startOfDay } from "date-fns";
+import {
+  DEFAULT_TIMEZONE,
+  getZonedDateKey,
+  isSameZonedDay,
+  parseZonedDateTimeLocal,
+  toZonedDateInputValue,
+  toZonedDateTimeLocalValue,
+} from "@/lib/timezone";
 
 export const APP_LOCALES = ["ar", "en"] as const;
 export type AppLocale = (typeof APP_LOCALES)[number];
@@ -26,33 +33,53 @@ export function formatNumber(
 export function formatDate(
   value: string | Date | number,
   locale: AppLocale,
+  timeZone: string = DEFAULT_TIMEZONE,
   options: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" },
 ): string {
-  return new Intl.DateTimeFormat(intlLocale(locale), options).format(new Date(value));
+  return new Intl.DateTimeFormat(intlLocale(locale), {
+    ...options,
+    timeZone,
+  }).format(new Date(value));
 }
 
 export function formatTime(
   value: string | Date | number,
   locale: AppLocale,
+  timeZone: string = DEFAULT_TIMEZONE,
   options: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" },
 ): string {
-  return new Intl.DateTimeFormat(intlLocale(locale), options).format(new Date(value));
+  return new Intl.DateTimeFormat(intlLocale(locale), {
+    ...options,
+    timeZone,
+  }).format(new Date(value));
 }
 
-export function formatDateTime(value: string | Date | number, locale: AppLocale): string {
-  return `${formatDate(value, locale, {
+export function formatDateTime(
+  value: string | Date | number,
+  locale: AppLocale,
+  timeZone: string = DEFAULT_TIMEZONE,
+): string {
+  return `${formatDate(value, locale, timeZone, {
     day: "numeric",
     month: "short",
     year: "numeric",
-  })} · ${formatTime(value, locale)}`;
+  })} · ${formatTime(value, locale, timeZone)}`;
 }
 
-export function formatRangeDate(value: Date, locale: AppLocale): string {
-  return formatDate(value, locale);
+export function formatRangeDate(
+  value: Date,
+  locale: AppLocale,
+  timeZone: string = DEFAULT_TIMEZONE,
+): string {
+  return formatDate(value, locale, timeZone);
 }
 
-export function formatFullDate(value: string | Date | number, locale: AppLocale): string {
-  return formatDate(value, locale, {
+export function formatFullDate(
+  value: string | Date | number,
+  locale: AppLocale,
+  timeZone: string = DEFAULT_TIMEZONE,
+): string {
+  return formatDate(value, locale, timeZone, {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -60,41 +87,44 @@ export function formatFullDate(value: string | Date | number, locale: AppLocale)
   });
 }
 
-export function dayKey(value: string | Date): string {
-  return format(new Date(value), "yyyy-MM-dd");
+export function dayKey(value: string | Date, timeZone: string): string {
+  return getZonedDateKey(value, timeZone);
 }
 
 export function relativeDayLabel(
-  value: string | Date | number,
+  value: string | Date,
   locale: AppLocale,
   labels: { today: string; yesterday: string },
+  timeZone: string,
 ): string {
   const date = new Date(value);
-  if (isToday(date)) return labels.today;
-  if (isYesterday(date)) return labels.yesterday;
-  return formatFullDate(date, locale);
+  const now = new Date();
+  if (isSameZonedDay(date, now, timeZone)) return labels.today;
+  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  if (isSameZonedDay(date, yesterday, timeZone)) return labels.yesterday;
+  return formatFullDate(date, locale, timeZone);
 }
 
-export function isSameLocalDay(a: Date, b: Date): boolean {
-  return startOfDay(a).getTime() === startOfDay(b).getTime();
+export function toDateTimeLocalValue(
+  value: Date | string,
+  timeZone: string = DEFAULT_TIMEZONE,
+): string {
+  return toZonedDateTimeLocalValue(value, timeZone);
 }
 
-export function toDateTimeLocalValue(value: Date | string): string {
-  return format(new Date(value), "yyyy-MM-dd'T'HH:mm");
+export function toDateInputValue(
+  value: Date | string,
+  timeZone: string = DEFAULT_TIMEZONE,
+): string {
+  return toZonedDateInputValue(value, timeZone);
 }
 
-export function toDateInputValue(value: Date | string): string {
-  return format(new Date(value), "yyyy-MM-dd");
-}
-
-export function parseLocalDateTime(value: string): Date | null {
-  if (!value) return null;
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+export function parseLocalDateTime(value: string, timeZone: string): Date | null {
+  return parseZonedDateTimeLocal(value, timeZone);
 }
 
 export function formatRelativeTime(
-  value: string | Date | number,
+  value: string | Date,
   locale: AppLocale,
   now = new Date(),
 ): string {

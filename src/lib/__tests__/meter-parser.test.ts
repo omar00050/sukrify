@@ -58,15 +58,39 @@ describe("On Call Plus time parsing", () => {
 describe("missing year inference", () => {
   it("uses the current year when the date is not in the future", () => {
     const now = new Date(2026, 11, 2, 12, 0);
-    const parsed = inferMeterDate({ month: 9, day: 29 }, { hour: 7, minute: 46, hasMeridiem: true }, now);
+    const parsed = inferMeterDate(
+      { month: 9, day: 29 },
+      { hour: 7, minute: 46, hasMeridiem: true },
+      "Africa/Cairo",
+      now,
+    );
     expect(parsed.measuredAt.getFullYear()).toBe(2026);
     expect(parsed.assumedYear).toBe(false);
   });
 
   it("uses the previous year when the date would be in the future", () => {
     const now = new Date(2026, 0, 2, 12, 0);
-    const parsed = inferMeterDate({ month: 12, day: 31 }, { hour: 7, minute: 46, hasMeridiem: true }, now);
+    const parsed = inferMeterDate(
+      { month: 12, day: 31 },
+      { hour: 7, minute: 46, hasMeridiem: true },
+      "Africa/Cairo",
+      now,
+    );
     expect(parsed.measuredAt.getFullYear()).toBe(2025);
     expect(parsed.assumedYear).toBe(true);
+  });
+});
+
+describe("meter date inference across Egypt DST", () => {
+  it("interprets a 01:00 meter reading in the patient's timezone", () => {
+    const now = new Date("2026-04-24T12:00:00.000Z");
+    const parsed = inferMeterDate(
+      { month: 4, day: 24 },
+      { hour: 1, minute: 0, hasMeridiem: true },
+      "Africa/Cairo",
+      now,
+    );
+    expect(parsed.measuredAt.toISOString()).toBe("2026-04-23T22:00:00.000Z");
+    expect(parsed.assumedYear).toBe(false);
   });
 });

@@ -5,7 +5,12 @@ import { useTranslations } from "next-intl";
 import { CalendarDays } from "lucide-react";
 import type { DateRange } from "@/types/domain";
 import { formatDate, toDateInputValue, type AppLocale } from "@/lib/dates";
-import { getPresetRange } from "@/lib/glucose";
+import {
+  endOfZonedDayKey,
+  getZonedPresetRange,
+  isValidDateKey,
+  startOfZonedDayKey,
+} from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,36 +31,38 @@ export function DateRangeControl({
   preset,
   onChange,
   locale,
+  timeZone,
   compact = false,
 }: {
   value: DateRange;
   preset: number | "custom";
   onChange: (range: DateRange, preset: number | "custom") => void;
   locale: AppLocale;
+  timeZone: string;
   compact?: boolean;
 }) {
   const t = useTranslations("Profile");
   const common = useTranslations("Common");
   const [customOpen, setCustomOpen] = useState(false);
-  const [from, setFrom] = useState(toDateInputValue(value.from));
-  const [to, setTo] = useState(toDateInputValue(value.to));
+  const [from, setFrom] = useState(toDateInputValue(value.from, timeZone));
+  const [to, setTo] = useState(toDateInputValue(value.to, timeZone));
   const [error, setError] = useState(false);
 
   function openCustom() {
-    setFrom(toDateInputValue(value.from));
-    setTo(toDateInputValue(value.to));
+    setFrom(toDateInputValue(value.from, timeZone));
+    setTo(toDateInputValue(value.to, timeZone));
     setError(false);
     setCustomOpen(true);
   }
 
   function applyCustom() {
-    const fromDate = new Date(`${from}T00:00:00`);
-    const toDate = new Date(`${to}T23:59:59.999`);
-    if (
-      Number.isNaN(fromDate.getTime()) ||
-      Number.isNaN(toDate.getTime()) ||
-      fromDate.getTime() > toDate.getTime()
-    ) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      setError(true);
+      return;
+    }
+    const fromDate = startOfZonedDayKey(from, timeZone);
+    const toDate = endOfZonedDayKey(to, timeZone);
+    if (fromDate.getTime() > toDate.getTime()) {
       setError(true);
       return;
     }
@@ -78,7 +85,7 @@ export function DateRangeControl({
                 <button
                   key={days}
                   type="button"
-                  onClick={() => onChange(getPresetRange(days), days)}
+                  onClick={() => onChange(getZonedPresetRange(days, timeZone), days)}
                   aria-pressed={active}
                   className={cn(
                     "h-11 shrink-0 rounded-lg border px-3 text-[12px] font-medium transition-colors sm:h-9",
@@ -115,9 +122,9 @@ export function DateRangeControl({
         </div>
         {!compact ? (
           <p className="text-[10px] text-muted-foreground sm:text-end">
-            {formatDate(value.from, locale, { day: "numeric", month: "short", year: "numeric" })}
+            {formatDate(value.from, locale, timeZone, { day: "numeric", month: "short", year: "numeric" })}
             {" — "}
-            {formatDate(value.to, locale, { day: "numeric", month: "short", year: "numeric" })}
+            {formatDate(value.to, locale, timeZone, { day: "numeric", month: "short", year: "numeric" })}
           </p>
         ) : null}
       </div>

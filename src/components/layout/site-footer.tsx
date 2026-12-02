@@ -1,9 +1,11 @@
 import { getTranslations } from "next-intl/server";
+import { Heart } from "lucide-react";
 import { LogoMark } from "@/components/brand/logo";
 
 export async function SiteFooter() {
   const t = await getTranslations("Footer");
   const common = await getTranslations("Common");
+  const year = new Date().getFullYear();
 
   return (
     <footer className="mt-16 border-t border-border/60 bg-card/35">
@@ -18,9 +20,34 @@ export async function SiteFooter() {
         <div className="max-w-xl space-y-2 text-start sm:text-end">
           <p className="text-[11px] leading-5 text-muted-foreground">{t("disclaimer")}</p>
           <p className="text-[10px] leading-4 text-muted-foreground/75">{t("sources")}</p>
-          <p className="text-[10px] text-muted-foreground/65">
-            {t("rights", { year: new Date().getFullYear() })}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground/80">
+            <span>
+              © {year} {t("allRights")}{" "}
+              <a
+                href="https://www.devxor.team"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-foreground/80 underline-offset-2 hover:text-primary hover:underline"
+              >
+                DevXor Team
+              </a>
+            </span>
+            <span aria-hidden="true" className="text-muted-foreground/45">
+              ·
+            </span>
+            <span className="inline-flex items-center gap-1">
+              {t("madeWith")}
+              <Heart className="h-3 w-3 fill-red-500 text-red-500" aria-hidden="true" />
+              <a
+                href="https://farghaly.dev"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-foreground/80 underline-offset-2 hover:text-primary hover:underline"
+              >
+                Omar Farghaly
+              </a>
+            </span>
+          </div>
         </div>
       </div>
     </footer>

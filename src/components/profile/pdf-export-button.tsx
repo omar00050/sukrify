@@ -34,6 +34,7 @@ export function PdfExportButton({
   displayName,
   unit,
   locale,
+  timeZone,
   iconOnly = false,
   asMenuItem = false,
   className,
@@ -43,6 +44,7 @@ export function PdfExportButton({
   displayName: string;
   unit: GlucoseUnit;
   locale: AppLocale;
+  timeZone: string;
   iconOnly?: boolean;
   asMenuItem?: boolean;
   className?: string;
@@ -52,6 +54,7 @@ export function PdfExportButton({
   const tCharts = useTranslations("Charts");
   const tStatus = useTranslations("Status");
   const tContext = useTranslations("Context");
+  const tFooter = useTranslations("Footer");
   const [pending, setPending] = useState(false);
 
   async function generate() {
@@ -69,7 +72,7 @@ export function PdfExportButton({
 
       const generatedAt = new Date();
       const generatedLabel = t("generated", {
-        date: formatDateTime(generatedAt, locale),
+        date: formatDateTime(generatedAt, locale, timeZone),
       });
       const targetLabel =
         unit === "mg/dL"
@@ -81,6 +84,7 @@ export function PdfExportButton({
           readings,
           unit,
           locale,
+          timeZone,
           targetLabel,
           noDataLabel: tCharts("noData"),
         }),
@@ -104,6 +108,7 @@ export function PdfExportButton({
       const reportDocument = (
         <GlucoseReportDocument
           locale={locale}
+          timeZone={timeZone}
           displayName={displayName}
           unit={unit}
           range={range}
@@ -135,8 +140,11 @@ export function PdfExportButton({
             insulin: t("insulin"),
             notes: t("notes"),
             noReadings: t("noReadings"),
+            allRights: tFooter("allRights"),
+            madeWith: tFooter("madeWith"),
             disclaimer: tStats("disclaimer"),
             sources: tStats("rangeSources"),
+            timezone: t("timezone"),
             statusLabels,
             contextLabels,
           }}
@@ -151,7 +159,7 @@ export function PdfExportButton({
         displayName.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 36) ||
         "profile";
       anchor.href = url;
-      anchor.download = `sokra-${safeName}-${formatDate(range.from, "en", {
+      anchor.download = `sokra-${safeName}-${formatDate(range.from, "en", timeZone, {
         year: "numeric",
         month: "2-digit",
         day: "2-digit",

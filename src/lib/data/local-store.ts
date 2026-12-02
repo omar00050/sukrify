@@ -1,4 +1,5 @@
 import type { LocalStoreSnapshot } from "@/types/domain";
+import { DEFAULT_TIMEZONE } from "@/lib/timezone";
 
 export const LOCAL_STORAGE_KEY = "sokra.local.v1";
 export const LOCAL_CHANGE_EVENT = "sokra-local-change";
@@ -16,7 +17,17 @@ export function getLocalSnapshot(): LocalStoreSnapshot {
     if (parsed?.version !== 1 || !Array.isArray(parsed.patients)) {
       throw new Error("Invalid local snapshot");
     }
-    return parsed;
+    return {
+      ...parsed,
+      patients: parsed.patients.map((patient) => ({
+        ...patient,
+        timezone: patient.timezone ?? DEFAULT_TIMEZONE,
+        insulinTypes: patient.insulinTypes.map((type) => ({
+          ...type,
+          archived: Boolean(type.archived),
+        })),
+      })),
+    };
   } catch (error) {
     console.error("[sokra] Unable to parse local data", error);
     throw new Error("local_data_corrupt");

@@ -36,11 +36,13 @@ export async function DELETE(_request: Request, context: RouteContext) {
     const user = await requireUser();
     const { id: patientId, typeId } = await context.params;
     await getOwnedType(user.id, patientId, typeId);
-    const doseCount = await prisma.insulinDose.count({ where: { insulinTypeId: typeId } });
-    if (doseCount > 0) throw new ApiError(409, "insulin_type_in_use");
-    await prisma.insulinType.delete({ where: { id: typeId } });
+    const type = await prisma.insulinType.update({
+      where: { id: typeId },
+      data: { archived: true },
+      select: insulinTypeSelect,
+    });
     await emitPatientEvent(patientId, { type: "profile:updated" });
-    return Response.json({ ok: true });
+    return Response.json({ insulinType: toInsulinTypeDTO(type) });
   } catch (error) {
     return handleApiError(error);
   }

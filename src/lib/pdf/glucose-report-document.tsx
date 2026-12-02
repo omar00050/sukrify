@@ -1,6 +1,7 @@
 import {
   Document,
   Image,
+  Link,
   Page,
   StyleSheet,
   Text,
@@ -40,8 +41,11 @@ export interface ReportLabels {
   insulin: string;
   notes: string;
   noReadings: string;
+  allRights: string;
+  madeWith: string;
   disclaimer: string;
   sources: string;
+  timezone: string;
   statusLabels: Record<GlucoseStatus, string>;
   contextLabels: Record<string, string>;
 }
@@ -50,6 +54,7 @@ export interface GlucoseReportProps {
   locale: AppLocale;
   displayName: string;
   unit: GlucoseUnit;
+  timeZone: string;
   range: DateRange;
   readings: ReadingDTO[];
   chartImage: string | null;
@@ -81,6 +86,7 @@ export function GlucoseReportDocument({
   locale,
   displayName,
   unit,
+  timeZone,
   range,
   readings,
   chartImage,
@@ -109,7 +115,7 @@ export function GlucoseReportDocument({
       color: "#14231F",
       paddingTop: 30,
       paddingHorizontal: 34,
-      paddingBottom: 48,
+      paddingBottom: 64,
       backgroundColor: "#FFFFFF",
       direction: isRtl ? "rtl" : "ltr",
     },
@@ -192,15 +198,26 @@ export function GlucoseReportDocument({
       position: "absolute",
       left: 34,
       right: 34,
-      bottom: 20,
+      bottom: 14,
+      flexDirection: "column",
+      borderTopWidth: 1,
+      borderTopColor: "#EDF2F0",
+      paddingTop: 5,
+      gap: 3,
+    },
+    footerMetaRow: {
       flexDirection: rowDir,
       justifyContent: "space-between",
       alignItems: "center",
-      borderTopWidth: 1,
-      borderTopColor: "#EDF2F0",
-      paddingTop: 6,
+    },
+    copyrightRow: {
+      flexDirection: rowDir,
+      alignItems: "center",
+      flexWrap: "wrap",
     },
     footerText: { fontSize: 6.3, color: "#7A8983" },
+    footerLink: { fontSize: 6.3, color: "#0F766E", textDecoration: "underline" },
+    footerHeart: { fontSize: 6.5, color: "#DC2626" },
     readingPageTitle: { fontSize: 15, fontWeight: 700, marginTop: 14 },
     readingPageMeta: { flexDirection: rowDir, justifyContent: "space-between", marginTop: 2, marginBottom: 12 },
     readingPageMetaText: { fontSize: 7, color: "#65756F" },
@@ -220,11 +237,30 @@ export function GlucoseReportDocument({
   function Footer() {
     return (
       <View fixed style={styles.pageFooter}>
-        <Text style={[styles.text, styles.footerText]}>{labels.disclaimer}</Text>
-        <Text
-          style={[styles.text, styles.footerText]}
-          render={({ pageNumber, totalPages }) => `${pageNumber} / ${totalPages}`}
-        />
+        <View style={styles.footerMetaRow}>
+          <Text style={[styles.text, styles.footerText]}>{labels.disclaimer}</Text>
+          <Text
+            style={[styles.text, styles.footerText]}
+            render={({ pageNumber, totalPages }) => `${pageNumber} / ${totalPages}`}
+          />
+        </View>
+        <View style={styles.copyrightRow}>
+          <Text style={[styles.text, styles.footerText]}>
+            © {new Date().getFullYear()} {labels.allRights}{" "}
+          </Text>
+          <Link src="https://www.devxor.team" style={[styles.text, styles.footerLink]}>
+            DevXor Team
+          </Link>
+          <Text style={[styles.text, styles.footerText]}>
+            {"  ·  "}
+            {labels.madeWith}{" "}
+          </Text>
+          <Text style={styles.footerHeart}>♥</Text>
+          <Text style={[styles.text, styles.footerText]}> </Text>
+          <Link src="https://farghaly.dev" style={[styles.text, styles.footerLink]}>
+            Omar Farghaly
+          </Link>
+        </View>
       </View>
     );
   }
@@ -282,7 +318,10 @@ export function GlucoseReportDocument({
               {displayName}
             </Text>
             <Text style={[styles.text, styles.periodText]}>
-              {labels.period}: {formatDate(range.from, locale)} — {formatDate(range.to, locale)}
+              {labels.period}: {formatDate(range.from, locale, timeZone)} —{" "}
+              {formatDate(range.to, locale, timeZone)}
+              {" · "}
+              {labels.timezone}: {timeZone}
             </Text>
           </View>
         </View>
@@ -406,7 +445,8 @@ export function GlucoseReportDocument({
                   {labels.readingsTitle} · {formatNumber(pageIndex + 1, locale)}
                 </Text>
                 <Text style={[styles.text, styles.readingPageMetaText]}>
-                  {labels.period}: {formatDate(range.from, locale)} — {formatDate(range.to, locale)}
+                  {labels.period}: {formatDate(range.from, locale, timeZone)} —{" "}
+                  {formatDate(range.to, locale, timeZone)}
                 </Text>
               </View>
               <TableHeader />
@@ -425,10 +465,10 @@ export function GlucoseReportDocument({
                     wrap={false}
                   >
                     <Text style={[styles.text, styles.cell, { width: columnWidths.date }]}>
-                      {formatDate(reading.measuredAt, locale)}
+                      {formatDate(reading.measuredAt, locale, timeZone)}
                     </Text>
                     <Text style={[styles.text, styles.cell, { width: columnWidths.time }]}>
-                      {formatTime(reading.measuredAt, locale)}
+                      {formatTime(reading.measuredAt, locale, timeZone)}
                     </Text>
                     <Text
                       style={[

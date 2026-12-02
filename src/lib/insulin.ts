@@ -1,0 +1,13 @@
+import type { InsulinTypeDTO } from "@/types/domain";
+
+export function activeInsulinTypes(types: InsulinTypeDTO[]): InsulinTypeDTO[] {
+  return types.filter((type) => !type.archived);
+}
+
+export function selectableInsulinTypes(
+  types: InsulinTypeDTO[],
+  selectedTypeIds: Iterable<string> = [],
+): InsulinTypeDTO[] {
+  const selected = new Set(selectedTypeIds);
+  return types.filter((type) => !type.archived || selected.has(type.id));
+}

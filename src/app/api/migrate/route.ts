@@ -43,6 +43,7 @@ export async function POST(request: Request) {
                 birthYear: localPatient.birthYear ?? null,
                 diabetesType: localPatient.diabetesType ?? null,
                 preferredUnit: localPatient.preferredUnit,
+                timezone: localPatient.timezone,
                 isPublic: false,
               },
               include: { insulinTypes: true },
@@ -65,6 +66,7 @@ export async function POST(request: Request) {
                 patientId: target.id,
                 name: localType.name,
                 kind: localType.kind,
+                archived: localType.archived,
               },
             });
             typeMap.set(localType.id, createdType.id);

@@ -20,11 +20,13 @@ import { toast } from "sonner";
 import type { PatientSummary } from "@/types/domain";
 import { createLocalRepository, remoteRepository, type DataRepository } from "@/lib/data/repository";
 import { useErrorMessage } from "@/hooks/use-error-message";
+import { activeInsulinTypes } from "@/lib/insulin";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PatientFormDialog } from "@/components/patients/patient-form-dialog";
 import { MigrationCard } from "@/components/migration/migration-card";
+import { InstallBanner } from "@/components/pwa/install-banner";
 
 export function DashboardPage() {
   const { data: session, status } = useSession();
@@ -103,6 +105,7 @@ export function DashboardPage() {
       </div>
 
       <div className="mt-7 space-y-4">
+        <InstallBanner />
         {isAccount ? (
           <MigrationCard onMigrated={() => setReloadKey((key) => key + 1)} />
         ) : (
@@ -212,9 +215,9 @@ export function DashboardPage() {
                           {tDiabetes(patient.diabetesType)}
                         </span>
                       ) : null}
-                      {patient.insulinTypes.length > 0 ? (
+                      {activeInsulinTypes(patient.insulinTypes).length > 0 ? (
                         <span className="rounded-md bg-muted px-2 py-1 text-[10px] font-medium text-muted-foreground">
-                          {tPatient("insulinTypes")}: {patient.insulinTypes.length}
+                          {tPatient("insulinTypes")}: {activeInsulinTypes(patient.insulinTypes).length}
                         </span>
                       ) : null}
                     </div>

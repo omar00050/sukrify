@@ -10,7 +10,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const patientId = (await context.params).id;
     await requireOwnedPatient(user.id, patientId);
     const data = await readJson(request, insulinTypeInputSchema);
-    const count = await prisma.insulinType.count({ where: { patientId } });
+    const count = await prisma.insulinType.count({ where: { patientId, archived: false } });
     if (count >= 25) throw new ApiError(400, "too_many_insulin_types");
 
     const type = await prisma.insulinType.create({

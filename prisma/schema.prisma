@@ -19,7 +19,7 @@ model User {
 }
 
 model Patient {
-  id            String        @id @default(cuid())
+  id            String        @id @default(uuid())
   ownerId       String
   owner         User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   fullName      String
@@ -27,6 +27,7 @@ model Patient {
   birthYear     Int?
   diabetesType  String?
   preferredUnit String        @default("mg/dL")
+  timezone      String        @default("Africa/Cairo")
   isPublic      Boolean       @default(false)
   insulinTypes  InsulinType[]
   readings      Reading[]
@@ -42,6 +43,7 @@ model InsulinType {
   patient   Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
   name      String
   kind      String
+  archived  Boolean       @default(false)
   doses     InsulinDose[]
   createdAt DateTime      @default(now())
 
@@ -71,7 +73,7 @@ model InsulinDose {
   readingId     String
   reading       Reading     @relation(fields: [readingId], references: [id], onDelete: Cascade)
   insulinTypeId String
-  insulinType   InsulinType @relation(fields: [insulinTypeId], references: [id], onDelete: Cascade)
+  insulinType   InsulinType @relation(fields: [insulinTypeId], references: [id], onDelete: Restrict)
   units         Float
   createdAt     DateTime    @default(now())
 

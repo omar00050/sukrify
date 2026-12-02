@@ -1,0 +1,93 @@
+import { access, readdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import path from "node:path";
+
+const root = process.cwd();
+const nextStatic = path.join(root, ".next", "static");
+const publicDir = path.join(root, "public");
+const templatePath = path.join(root, "scripts", "sw-template.js");
+const outputPath = path.join(publicDir, "sw.js");
+
+async function walk(dir) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...(await walk(full)));
+    else files.push(full);
+  }
+  return files;
+}
+
+async function exists(file) {
+  try {
+    await access(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const publicAssets = [
+  "/favicon.ico",
+  "/favicon-16.png",
+  "/favicon-32.png",
+  "/apple-touch-icon.png",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/maskable-192.png",
+  "/icons/maskable-512.png",
+  "/logo.svg",
+  "/logo-mark.svg",
+  "/offline.html",
+  "/manifest.webmanifest",
+  "/fonts/IBMPlexSansArabic-Regular.ttf",
+  "/fonts/IBMPlexSansArabic-Medium.ttf",
+  "/fonts/IBMPlexSansArabic-SemiBold.ttf",
+  "/fonts/IBMPlexSansArabic-Bold.ttf",
+  "/fonts/Inter-Variable.ttf",
+  "/tesseract/worker.min.js",
+  "/tesseract/tesseract-core.wasm.js",
+  "/tesseract/tesseract-core-simd.wasm.js",
+  "/tesseract/tesseract-core-lstm.wasm.js",
+  "/tesseract/tesseract-core-simd-lstm.wasm.js",
+  "/tesseract/tesseract-core-relaxedsimd.wasm.js",
+  "/tesseract/tesseract-core-relaxedsimd-lstm.wasm.js",
+  "/traineddata/eng.traineddata.gz",
+  "/traineddata/ssd.traineddata.gz",
+];
+
+const routeAssets = new Set(["/manifest.webmanifest"]);
+const missing = [];
+for (const asset of publicAssets) {
+  if (
+    !routeAssets.has(asset) &&
+    !(await exists(path.join(publicDir, asset.replace(/^\//, ""))))
+  ) {
+    missing.push(asset);
+  }
+}
+if (missing.length > 0) {
+  throw new Error(`Cannot build service worker; missing assets:\n${missing.join("\n")}`);
+}
+
+const staticFiles = (await walk(nextStatic))
+  .filter((file) => !file.endsWith(".map"))
+  .map((file) => `/${path.relative(path.join(root, ".next"), file).split(path.sep).join("/")}`)
+  .filter((url) => url.startsWith("/static/"));
+
+const precache = [...new Set([...publicAssets, ...staticFiles.map((url) => url.replace("/static/", "/_next/static/"))])];
+const buildId = await readFile(path.join(root, ".next", "BUILD_ID"), "utf8").catch(() => "");
+const version = `${buildId.trim() || "dev"}-${createHash("sha256")
+  .update(`${precache.length}:${await readFile(templatePath, "utf8")}`)
+  .update(String(Date.now()))
+  .digest("hex")
+  .slice(0, 10)}`;
+
+const template = await readFile(templatePath, "utf8");
+const serviceWorker = template
+  .replace("__SOKRA_VERSION__", version)
+  .replace("__SOKRA_PRECACHE__", JSON.stringify(precache, null, 2));
+
+await writeFile(outputPath, serviceWorker, "utf8");
+console.log(`Generated public/sw.js (${precache.length} precached assets, version ${version})`);

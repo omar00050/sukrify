@@ -23,7 +23,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     ];
     if (insulinTypeIds.length > 0) {
       const validTypes = await prisma.insulinType.count({
-        where: { patientId, id: { in: insulinTypeIds } },
+        where: { patientId, archived: false, id: { in: insulinTypeIds } },
       });
       if (validTypes !== insulinTypeIds.length) throw new ApiError(400, "invalid_insulin_type");
     }

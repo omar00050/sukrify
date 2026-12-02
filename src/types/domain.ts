@@ -23,6 +23,7 @@ export interface InsulinTypeDTO {
   patientId: string;
   name: string;
   kind: InsulinKind;
+  archived: boolean;
   createdAt: string;
 }
 
@@ -54,6 +55,7 @@ export interface PatientSummary {
   birthYear: number | null;
   diabetesType: DiabetesType | null;
   preferredUnit: GlucoseUnit;
+  timezone: string;
   isPublic: boolean;
   insulinTypes: InsulinTypeDTO[];
   createdAt: string;
@@ -68,6 +70,7 @@ export interface PublicPatient {
   id: string;
   displayName: string;
   preferredUnit: GlucoseUnit;
+  timezone: string;
   isPublic: true;
   insulinTypes: InsulinTypeDTO[];
   readings: ReadingDTO[];
@@ -90,12 +93,19 @@ export interface PatientInput {
   birthYear?: number | null;
   diabetesType?: DiabetesType | null;
   preferredUnit?: GlucoseUnit;
+  timezone?: string;
   isPublic?: boolean;
 }
 
 export interface InsulinTypeInput {
   name: string;
   kind: InsulinKind;
+}
+
+export interface InsulinTypeUpdateInput {
+  name?: string;
+  kind?: InsulinKind;
+  archived?: boolean;
 }
 
 export interface LocalPatientRecord extends PatientSummary {

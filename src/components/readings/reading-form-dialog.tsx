@@ -18,9 +18,11 @@ import {
   toDisplayGlucose,
 } from "@/lib/glucose";
 import { toDateTimeLocalValue } from "@/lib/dates";
+import { parseZonedDateTimeLocal } from "@/lib/timezone";
 import { readingInputSchema } from "@/lib/validation";
 import type { DataRepository } from "@/lib/data/repository";
 import { useErrorMessage } from "@/hooks/use-error-message";
+import { activeInsulinTypes, selectableInsulinTypes } from "@/lib/insulin";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -70,21 +72,25 @@ export function ReadingFormDialog({
   const tInsulin = useTranslations("InsulinKind");
   const getErrorMessage = useErrorMessage();
   const unit = patient.preferredUnit;
+  const timeZone = patient.timezone;
 
   const [value, setValue] = useState("");
   const [special, setSpecial] = useState<SpecialValue | null>(null);
-  const [measuredAt, setMeasuredAt] = useState(toDateTimeLocalValue(new Date()));
+  const [measuredAt, setMeasuredAt] = useState(
+    toDateTimeLocalValue(new Date(), patient.timezone),
+  );
   const [context, setContext] = useState<ReadingContext | null>(null);
   const [note, setNote] = useState("");
   const [doses, setDoses] = useState<DoseRow[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const activeTypes = activeInsulinTypes(patient.insulinTypes);
 
   useEffect(() => {
     if (!open) return;
     setValue(reading ? String(toDisplayGlucose(reading.value, unit)) : "");
     setSpecial(reading?.special ?? null);
     setMeasuredAt(
-      toDateTimeLocalValue(reading?.measuredAt ?? new Date()),
+      toDateTimeLocalValue(reading?.measuredAt ?? new Date(), patient.timezone),
     );
     setContext(reading?.context ?? null);
     setNote(reading?.note ?? "");
@@ -98,10 +104,10 @@ export function ReadingFormDialog({
         : [],
     );
     setSubmitting(false);
-  }, [open, reading, unit]);
+  }, [open, reading, unit, patient.timezone]);
 
   function addDose() {
-    const firstType = patient.insulinTypes[0];
+    const firstType = activeTypes[0];
     if (!firstType) return;
     setDoses((current) => [
       ...current,
@@ -141,8 +147,8 @@ export function ReadingFormDialog({
       }
     }
 
-    const measuredDate = new Date(measuredAt);
-    if (Number.isNaN(measuredDate.getTime())) {
+    const measuredDate = parseZonedDateTimeLocal(measuredAt, timeZone);
+    if (!measuredDate || Number.isNaN(measuredDate.getTime())) {
       toast.error(t("invalidDate"));
       return;
     }
@@ -281,6 +287,9 @@ export function ReadingFormDialog({
               onChange={(event) => setMeasuredAt(event.target.value)}
               required
             />
+            <p className="text-[10px] text-muted-foreground">
+              {t("timezoneHint", { timezone: timeZone })}
+            </p>
           </div>
 
           <div className="space-y-2">
@@ -308,14 +317,14 @@ export function ReadingFormDialog({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label>{t("insulinOptional")}</Label>
-              {patient.insulinTypes.length > 0 ? (
+              {activeTypes.length > 0 ? (
                 <Button type="button" size="sm" variant="ghost" onClick={addDose}>
                   <Plus />
                   {t("addAnotherInsulin")}
                 </Button>
               ) : null}
             </div>
-            {patient.insulinTypes.length === 0 ? (
+            {activeTypes.length === 0 && doses.length === 0 ? (
               <p className="rounded-lg border border-border/70 bg-muted/40 px-3 py-2.5 text-[11px] leading-5 text-muted-foreground">
                 {t("noInsulinTypes")} {t("addInsulinFirst")}
               </p>
@@ -335,9 +344,10 @@ export function ReadingFormDialog({
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          {patient.insulinTypes.map((type) => (
+                          {selectableInsulinTypes(patient.insulinTypes, [dose.insulinTypeId]).map((type) => (
                             <SelectItem key={type.id} value={type.id}>
                               {type.name} · {tInsulin(type.kind)}
+                              {type.archived ? ` (${t("archivedOption")})` : ""}
                             </SelectItem>
                           ))}
                         </SelectContent>

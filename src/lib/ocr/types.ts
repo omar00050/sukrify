@@ -32,6 +32,7 @@ export interface ReadingExtraction {
 
 export interface ReadingExtractorInput {
   image: Blob;
+  timeZone: string;
   signal?: AbortSignal;
   onProgress?: (progress: { stage: "preparing" | "scanning" | "parsing"; progress: number }) => void;
 }

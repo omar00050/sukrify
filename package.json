@@ -1,12 +1,12 @@
 {
   "name": "sokra",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Sokra — private blood glucose tracking for people with diabetes.",
   "scripts": {
     "dev": "cross-env NODE_ENV=development tsx server.ts",
-    "build": "prisma generate && next build",
-    "start": "cross-env NODE_ENV=production tsx server.ts",
+    "build": "prisma generate && next build && npm run build:server && npm run build:pwa",
+    "start": "cross-env NODE_ENV=production node dist-server/server.cjs",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
@@ -14,10 +14,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "icons": "node scripts/generate-icons.mjs",
-    "assets:tesseract": "node scripts/copy-tesseract.mjs"
-  },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
+    "assets:tesseract": "node scripts/copy-tesseract.mjs",
+    "build:server": "node scripts/build-server.mjs",
+    "build:pwa": "node scripts/build-sw.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
@@ -35,6 +34,7 @@
     "clsx": "2.1.1",
     "cross-env": "10.1.0",
     "date-fns": "4.4.0",
+    "date-fns-tz": "^3.2.0",
     "dotenv": "17.2.3",
     "framer-motion": "14.14.0",
     "jose": "6.2.19",
@@ -54,7 +54,6 @@
     "tailwind-merge": "3.4.0",
     "tailwindcss-animate": "1.0.7",
     "tesseract.js": "7.0.0",
-    "tsx": "^4.21.0",
     "zod": "3.25.76"
   },
   "devDependencies": {
@@ -64,11 +63,13 @@
     "@types/react": "19.2.8",
     "@types/react-dom": "19.2.3",
     "autoprefixer": "10.4.23",
+    "esbuild": "^0.27.7",
     "png-to-ico": "3.0.2",
     "postcss": "8.5.6",
     "prisma": "^6.19.3",
     "sharp": "0.35.6",
     "tailwindcss": "3.4.17",
+    "tsx": "^4.21.0",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   }

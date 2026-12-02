@@ -66,6 +66,7 @@ export function BatchWorkspace({
   const getErrorMessage = useErrorMessage();
   const router = useRouter();
   const unit: GlucoseUnit = patient.preferredUnit;
+  const timeZone = patient.timezone;
 
   const [mode, setMode] = useState<BatchMode>(initialMode);
   const [drafts, setDrafts] = useState<BatchDraft[]>([]);
@@ -107,7 +108,10 @@ export function BatchWorkspace({
         const job = queueRef.current.shift()!;
         updateDraft(job.id, { ocrStatus: "processing" });
         try {
-          const extraction = await getReadingExtractor().extract({ image: job.blob });
+          const extraction = await getReadingExtractor().extract({
+            image: job.blob,
+            timeZone,
+          });
           if (!mountedRef.current) return;
           const patch: Partial<BatchDraft> = {
             ocrStatus: "ready",
@@ -125,7 +129,7 @@ export function BatchWorkspace({
               !extraction.value,
           };
           if (extraction.measuredAt) {
-            patch.measuredAt = toDateTimeLocalValue(extraction.measuredAt);
+            patch.measuredAt = toDateTimeLocalValue(extraction.measuredAt, timeZone);
           }
           updateDraft(job.id, patch);
         } catch (error) {
@@ -156,7 +160,7 @@ export function BatchWorkspace({
       imageUrl,
       value: "",
       special: null,
-      measuredAt: toDateTimeLocalValue(new Date()),
+      measuredAt: toDateTimeLocalValue(new Date(), timeZone),
       context: null,
       note: "",
       doses: [],
@@ -180,7 +184,7 @@ export function BatchWorkspace({
       imageUrl: null,
       value: "",
       special: null,
-      measuredAt: toDateTimeLocalValue(new Date()),
+      measuredAt: toDateTimeLocalValue(new Date(), timeZone),
       context: null,
       note: "",
       doses: [],
@@ -248,7 +252,7 @@ export function BatchWorkspace({
     const result = new Map<string, DuplicateInfo>();
     const previous: Array<ReturnType<typeof draftCandidate>> = [];
     for (const draft of drafts) {
-      const candidate = draftCandidate(draft, unit);
+      const candidate = draftCandidate(draft, unit, timeZone);
       if (!candidate) continue;
       const existingKind = findDuplicateKind(candidate, patient.readings);
       const previousValid = previous.filter(
@@ -270,7 +274,7 @@ export function BatchWorkspace({
       previous.push(candidate);
     }
     return result;
-  }, [drafts, patient.readings, unit]);
+  }, [drafts, patient.readings, unit, timeZone]);
 
   const processingCount = drafts.filter(
     (draft) => draft.ocrStatus === "queued" || draft.ocrStatus === "processing",
@@ -292,7 +296,7 @@ export function BatchWorkspace({
       return;
     }
     const invalidRows = saveRows
-      .map((draft) => ({ draft, issue: validateDraft(draft, unit) }))
+      .map((draft) => ({ draft, issue: validateDraft(draft, unit, timeZone) }))
       .filter((entry) => entry.issue != null);
     if (invalidRows.length > 0) {
       setAttemptedSave(true);
@@ -316,7 +320,7 @@ export function BatchWorkspace({
 
     setSaving(true);
     try {
-      const inputs = saveRows.map((draft) => draftToReadingInput(draft, unit));
+      const inputs = saveRows.map((draft) => draftToReadingInput(draft, unit, timeZone));
       const created = await repository.createReadings(patient.id, inputs);
       if (!mountedRef.current) return;
       setSummary({ saved: created.length, skipped: drafts.length - created.length });
@@ -526,7 +530,7 @@ export function BatchWorkspace({
                   patient={patient}
                   unit={unit}
                   duplicate={duplicates.get(draft.id)}
-                  issue={validateDraft(draft, unit)}
+                  issue={validateDraft(draft, unit, timeZone)}
                   showIssue={attemptedSave}
                   onUpdate={(patch) => updateDraft(draft.id, patch)}
                   onRemove={() => removeDraft(draft.id)}

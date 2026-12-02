@@ -37,6 +37,7 @@ export function ReadingsList({
   readings,
   unit,
   locale,
+  timeZone,
   canManage,
   onEdit,
   onDelete,
@@ -45,6 +46,7 @@ export function ReadingsList({
   readings: ReadingDTO[];
   unit: "mg/dL" | "mmol/L";
   locale: AppLocale;
+  timeZone: string;
   canManage: boolean;
   onEdit: (reading: ReadingDTO) => void;
   onDelete: (reading: ReadingDTO) => void;
@@ -57,7 +59,7 @@ export function ReadingsList({
 
   const groups: Group[] = [];
   for (const reading of readings) {
-    const key = dayKey(reading.measuredAt);
+    const key = dayKey(reading.measuredAt, timeZone);
     const existing = groups.find((group) => group.key === key);
     if (existing) existing.readings.push(reading);
     else groups.push({ key, date: reading.measuredAt, readings: [reading] });
@@ -110,10 +112,15 @@ export function ReadingsList({
             >
               <div className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-4 py-2.5">
                 <p className="text-[11px] font-medium text-foreground">
-                  {relativeDayLabel(group.date, locale, {
-                    today: tCommon("today"),
-                    yesterday: tCommon("yesterday"),
-                  })}
+                  {relativeDayLabel(
+                    group.date,
+                    locale,
+                    {
+                      today: tCommon("today"),
+                      yesterday: tCommon("yesterday"),
+                    },
+                    timeZone,
+                  )}
                 </p>
                 <span className="numeric text-[10px] text-muted-foreground">
                   {t("readingsCount", { count: group.readings.length })}
@@ -133,7 +140,7 @@ export function ReadingsList({
                           </span>
                           <span className="text-[10px] text-muted-foreground">{unit}</span>
                           <span className="text-[10px] text-muted-foreground">
-                            {formatTime(reading.measuredAt, locale)}
+                            {formatTime(reading.measuredAt, locale, timeZone)}
                           </span>
                           {reading.context ? (
                             <Badge variant="secondary" className="px-2 py-0.5 text-[9px]">

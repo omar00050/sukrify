@@ -5,6 +5,8 @@ import { NextIntlClientProvider, type AbstractIntlMessages } from "next-intl";
 import { ThemeProvider, useTheme } from "next-themes";
 import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { InstallProvider } from "@/components/pwa/install-provider";
+import { ServiceWorkerManager } from "@/components/pwa/service-worker-manager";
 import type { AppLocale } from "@/lib/dates";
 
 function ThemedToaster({ locale }: { locale: AppLocale }) {
@@ -38,14 +40,17 @@ export function Providers({
 }) {
   return (
     <NextIntlClientProvider locale={locale} messages={messages} timeZone="UTC">
+      <InstallProvider>
       <SessionProvider refetchOnWindowFocus={false}>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <TooltipProvider delayDuration={220}>
             {children}
             <ThemedToaster locale={locale} />
+            <ServiceWorkerManager />
           </TooltipProvider>
         </ThemeProvider>
       </SessionProvider>
+      </InstallProvider>
     </NextIntlClientProvider>
   );
 }

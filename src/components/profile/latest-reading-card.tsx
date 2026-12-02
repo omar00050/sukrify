@@ -21,12 +21,14 @@ export function LatestReadingCard({
   reading,
   unit,
   locale,
+  timeZone,
   canManage,
   onAdd,
 }: {
   reading: ReadingDTO | null;
   unit: "mg/dL" | "mmol/L";
   locale: AppLocale;
+  timeZone: string;
   canManage: boolean;
   onAdd: () => void;
 }) {
@@ -117,7 +119,7 @@ export function LatestReadingCard({
       </div>
 
       <div className="relative mt-4 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-        <span>{formatDateTime(reading.measuredAt, locale)}</span>
+        <span>{formatDateTime(reading.measuredAt, locale, timeZone)}</span>
         <span className="text-border">·</span>
         <span>{formatRelativeTime(reading.measuredAt, locale)}</span>
         {reading.context ? (

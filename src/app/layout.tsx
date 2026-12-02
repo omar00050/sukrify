@@ -72,6 +72,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       className={locale === "ar" ? "font-arabic" : "font-sans"}
     >
       <head>
+        <meta name="apple-mobile-web-app-capable" content="yes" />
         <link
           rel="preload"
           href="/fonts/IBMPlexSansArabic-Regular.ttf"

@@ -35,6 +35,7 @@ import {
 } from "@/lib/dates";
 import { STATUS_UI, StatusBadge } from "@/components/glucose/status-ui";
 import { RangeInfo } from "@/components/glucose/range-info";
+import { getTimeOfDayBucket, TIME_OF_DAY_BUCKETS } from "@/lib/timezone";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 type Unit = "mg/dL" | "mmol/L";
@@ -80,11 +81,13 @@ function TrendTooltip({
   payload,
   unit,
   locale,
+  timeZone,
 }: {
   active?: boolean;
   payload?: Array<{ payload: TrendPoint }>;
   unit: Unit;
   locale: AppLocale;
+  timeZone: string;
 }) {
   const t = useTranslations("Charts");
   const tContext = useTranslations("Context");
@@ -93,8 +96,8 @@ function TrendTooltip({
   return (
     <div className="min-w-[150px] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lift">
       <p className="text-[10px] text-muted-foreground">
-        {formatDate(point.time, locale, { day: "numeric", month: "short", year: "numeric" })}{" "}
-        · {formatTime(point.time, locale)}
+        {formatDate(point.time, locale, timeZone, { day: "numeric", month: "short", year: "numeric" })}{" "}
+        · {formatTime(point.time, locale, timeZone)}
       </p>
       <div className="mt-1.5 flex items-center justify-between gap-3">
         <p className="numeric text-lg font-semibold">
@@ -117,10 +120,12 @@ export function GlucoseTrendChart({
   readings,
   unit,
   locale,
+  timeZone,
 }: {
   readings: ReadingDTO[];
   unit: Unit;
   locale: AppLocale;
+  timeZone: string;
 }) {
   const t = useTranslations("Charts");
   const isRtl = locale === "ar";
@@ -157,9 +162,9 @@ export function GlucoseTrendChart({
   const padding = Math.max(12 * 60 * 60 * 1000, (lastTime - firstTime) * 0.04);
   const spanDays = Math.max(1, Math.ceil((lastTime - firstTime) / 86_400_000));
   const tickFormatter = (value: number) =>
-    formatDate(value, locale, {
+    formatDate(value, locale, timeZone, {
       day: "numeric",
-      month: spanDays > 45 ? "short" : "short",
+      month: "short",
     });
 
   return (
@@ -223,7 +228,7 @@ export function GlucoseTrendChart({
                   width={42}
                 />
                 <RechartsTooltip
-                  content={<TrendTooltip unit={unit} locale={locale} />}
+                  content={<TrendTooltip unit={unit} locale={locale} timeZone={timeZone} />}
                   cursor={{ stroke: "hsl(var(--primary))", strokeOpacity: 0.35, strokeDasharray: "3 4" }}
                 />
                 <Line
@@ -349,13 +354,6 @@ export function TimeInRangeChart({
   );
 }
 
-const TIME_BUCKETS = [
-  { key: "night", start: 0, end: 6 },
-  { key: "morning", start: 6, end: 12 },
-  { key: "afternoon", start: 12, end: 18 },
-  { key: "evening", start: 18, end: 24 },
-] as const;
-
 function AverageTooltip({
   active,
   payload,
@@ -391,10 +389,12 @@ export function AveragesChart({
   readings,
   unit,
   locale,
+  timeZone,
 }: {
   readings: ReadingDTO[];
   unit: Unit;
   locale: AppLocale;
+  timeZone: string;
 }) {
   const t = useTranslations("Charts");
   const tContext = useTranslations("Context");
@@ -402,11 +402,10 @@ export function AveragesChart({
 
   const timeData = useMemo(
     () =>
-      TIME_BUCKETS.map((bucket) => {
-        const bucketReadings = readings.filter((reading) => {
-          const hour = new Date(reading.measuredAt).getHours();
-          return hour >= bucket.start && hour < bucket.end;
-        });
+      TIME_OF_DAY_BUCKETS.map((bucket) => {
+        const bucketReadings = readings.filter(
+          (reading) => getTimeOfDayBucket(reading.measuredAt, timeZone) === bucket.key,
+        );
         const averageMg =
           bucketReadings.length > 0 ? calculateStats(bucketReadings).average : null;
         return {
@@ -416,7 +415,7 @@ export function AveragesChart({
           status: averageMg == null ? null : getGlucoseStatus(Math.round(averageMg)),
         };
       }),
-    [readings, unit, t],
+    [readings, unit, t, timeZone],
   );
 
   const chartTimeData = isRtl ? [...timeData].reverse() : timeData;

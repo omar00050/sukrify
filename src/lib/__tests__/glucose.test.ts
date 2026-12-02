@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateStats, findDuplicateKind, getGlucoseStatus, getPresetRange, toDisplayGlucose } from "@/lib/glucose";
+import { calculateStats, findDuplicateKind, getGlucoseStatus, toDisplayGlucose } from "@/lib/glucose";
 import type { ReadingDTO } from "@/types/domain";
 
 function reading(partial: Partial<ReadingDTO> & Pick<ReadingDTO, "value" | "measuredAt">): ReadingDTO {
@@ -110,12 +110,4 @@ describe("duplicate detection", () => {
   });
 });
 
-describe("range presets", () => {
-  it("includes the full selected number of local days", () => {
-    const now = new Date(2026, 11, 2, 15, 30);
-    const range = getPresetRange(7, now);
-    expect(range.from.getDate()).toBe(26);
-    expect(range.from.getMonth()).toBe(10);
-    expect(range.to.getDate()).toBe(2);
-  });
-});
+

@@ -31,6 +31,7 @@ const maskableSvg = Buffer.from(`<svg width="512" height="512" viewBox="0 0 512 
   </g>
 </svg>`);
 await sharp(maskableSvg).png().toFile(path.join(iconDir, "maskable-512.png"));
+await sharp(maskableSvg).resize(192, 192).png().toFile(path.join(iconDir, "maskable-192.png"));
 
 const icoBuffers = await Promise.all(
   ["favicon-16.png", "favicon-32.png"].map((file) => readFile(path.join(publicDir, file))),

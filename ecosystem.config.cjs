@@ -3,8 +3,7 @@ module.exports = {
     {
       name: "sokra",
       cwd: "/var/www/sokra",
-      script: "node_modules/tsx/dist/cli.mjs",
-      args: "server.ts",
+      script: "dist-server/server.cjs",
       interpreter: "node",
       exec_mode: "fork",
       instances: 1,

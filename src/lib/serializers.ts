@@ -17,6 +17,7 @@ export const insulinTypeSelect = {
   patientId: true,
   name: true,
   kind: true,
+  archived: true,
   createdAt: true,
 } satisfies Prisma.InsulinTypeSelect;
 
@@ -57,6 +58,7 @@ export function toInsulinTypeDTO(type: InsulinTypeRecord): InsulinTypeDTO {
     patientId: type.patientId,
     name: type.name,
     kind: type.kind as InsulinKind,
+    archived: type.archived,
     createdAt: type.createdAt.toISOString(),
   };
 }
@@ -100,6 +102,7 @@ export function toPatientSummary(patient: PatientSummaryRecord): PatientSummary 
     birthYear: patient.birthYear,
     diabetesType: patient.diabetesType as PatientSummary["diabetesType"],
     preferredUnit: patient.preferredUnit as PatientSummary["preferredUnit"],
+    timezone: patient.timezone,
     isPublic: patient.isPublic,
     insulinTypes: patient.insulinTypes.map(toInsulinTypeDTO),
     createdAt: patient.createdAt.toISOString(),
@@ -119,6 +122,7 @@ export function toPublicPatient(patient: PatientWithRelations): PublicPatient {
     id: patient.id,
     displayName: patient.displayName,
     preferredUnit: patient.preferredUnit as PublicPatient["preferredUnit"],
+    timezone: patient.timezone,
     isPublic: true,
     insulinTypes: patient.insulinTypes.map(toInsulinTypeDTO),
     readings: sortReadings(patient.readings).map(toReadingDTO),

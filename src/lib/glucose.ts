@@ -5,7 +5,7 @@ import type {
   ReadingDTO,
   ReadingInput,
 } from "@/types/domain";
-import { differenceInMilliseconds, startOfDay, subDays, endOfDay } from "date-fns";
+import { differenceInMilliseconds } from "date-fns";
 
 export const MGDL_PER_MMOLL = 18;
 
@@ -131,13 +131,6 @@ export function calculateStats(readings: ReadingDTO[]): GlucoseStats {
 export function percentage(part: number, total: number): number {
   if (total <= 0) return 0;
   return (part / total) * 100;
-}
-
-export function getPresetRange(days: number, now = new Date()) {
-  return {
-    from: startOfDay(subDays(now, Math.max(1, days) - 1)),
-    to: endOfDay(now),
-  };
 }
 
 export function isWithinRange(measuredAt: string, from: Date, to: Date): boolean {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -40,10 +40,10 @@ import { DataError } from "@/lib/data/errors";
 import { getClientId } from "@/lib/data/client-id";
 import {
   formatGlucose,
-  getPresetRange,
   getReadingStatus,
   sortReadingsDescending,
 } from "@/lib/glucose";
+import { DEFAULT_TIMEZONE, getZonedPresetRange } from "@/lib/timezone";
 import type { AppLocale } from "@/lib/dates";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { useProfileRealtime } from "@/hooks/use-profile-realtime";
@@ -64,6 +64,8 @@ import { ReadingFormDialog } from "@/components/readings/reading-form-dialog";
 import { PatientSwitcher } from "@/components/profile/patient-switcher";
 import { ShareDialog } from "@/components/profile/share-dialog";
 import { PdfExportButton } from "@/components/profile/pdf-export-button";
+import { useReadingNotifications } from "@/hooks/use-reading-notifications";
+import { NotificationToggle } from "@/components/notifications/notification-toggle";
 import { PatientSettingsDialog } from "@/components/profile/patient-settings-dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -119,7 +121,9 @@ export function ProfilePage({
   const [error, setError] = useState<ProfileError | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [patientList, setPatientList] = useState<PatientSummary[]>([]);
-  const [range, setRange] = useState<DateRange>(() => getPresetRange(30));
+  const [range, setRange] = useState<DateRange>(() =>
+    getZonedPresetRange(30, DEFAULT_TIMEZONE),
+  );
   const [rangePreset, setRangePreset] = useState<number | "custom">(30);
   const [contextFilter, setContextFilter] = useState<ReadingContext | "all">("all");
   const [readingDialogOpen, setReadingDialogOpen] = useState(false);
@@ -129,6 +133,7 @@ export function ProfilePage({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [newCount, setNewCount] = useState(0);
+  const rangeTimezoneRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -215,6 +220,13 @@ export function ProfilePage({
   const isSharedReadOnly = mode === "viewer" || mode === "preview";
   const ownerPatient = isSharedReadOnly ? null : ((patient as OwnerPatient | null) ?? null);
   const canManage = isOwner && Boolean(repository);
+  const browserNotifications = useReadingNotifications({
+    patientId,
+    displayName: patient?.displayName ?? "",
+    unit: patient?.preferredUnit ?? "mg/dL",
+    locale,
+    active: isSharedReadOnly,
+  });
   const displayTitle = isOwner
     ? ((patient as OwnerPatient | null)?.fullName ?? patient?.displayName ?? "")
     : patient?.displayName ?? "";
@@ -244,6 +256,15 @@ export function ProfilePage({
   );
 
   const latestReading = patient?.readings[0] ?? null;
+  const timeZone = patient?.timezone ?? DEFAULT_TIMEZONE;
+
+  useEffect(() => {
+    if (!patient || rangeTimezoneRef.current === patient.timezone) return;
+    rangeTimezoneRef.current = patient.timezone;
+    const nextPreset = rangePreset === "custom" ? 30 : rangePreset;
+    if (rangePreset === "custom") setRangePreset(30);
+    setRange(getZonedPresetRange(nextPreset, patient.timezone));
+  }, [patient, rangePreset]);
 
   const updateOwnerPatient = useCallback(
     (next: OwnerPatient) => {
@@ -261,6 +282,7 @@ export function ProfilePage({
                 birthYear: next.birthYear,
                 diabetesType: next.diabetesType,
                 preferredUnit: next.preferredUnit,
+                timezone: next.timezone,
                 isPublic: next.isPublic,
                 insulinTypes: next.insulinTypes,
                 createdAt: next.createdAt,
@@ -323,6 +345,7 @@ export function ProfilePage({
               isPublic: next.isPublic,
               insulinTypes: next.insulinTypes,
               preferredUnit: next.preferredUnit,
+              timezone: next.timezone,
             }
           : summary,
       ),
@@ -451,6 +474,7 @@ export function ProfilePage({
             locale,
             event.reading.special,
           );
+          void browserNotifications.notify(event.reading);
           toast.custom(
             (id) => (
               <div
@@ -484,7 +508,7 @@ export function ProfilePage({
         }
       }
     },
-    [loaded, refreshProfile, locale, t, tStatus],
+    [loaded, refreshProfile, locale, t, tStatus, browserNotifications.notify],
   );
 
   const realtimeStatus = useProfileRealtime({
@@ -625,6 +649,7 @@ export function ProfilePage({
                   </span>
                 ) : null}
                 <span>{unit === "mg/dL" ? "mg/dL" : "mmol/L"}</span>
+                <span className="text-[10px]">{timeZone}</span>
                 <span className="numeric">
                   {t("readingsCount", { count: patient.readings.length })}
                 </span>
@@ -659,6 +684,7 @@ export function ProfilePage({
                 displayName={patient.displayName}
                 unit={unit}
                 locale={locale}
+                timeZone={timeZone}
               />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -691,13 +717,22 @@ export function ProfilePage({
               </DropdownMenu>
             </div>
           ) : (
-            <div className="hidden shrink-0 items-start sm:flex">
+            <div className="hidden shrink-0 items-start gap-2 sm:flex">
+              {browserNotifications.supported ? (
+                <NotificationToggle
+                  enabled={browserNotifications.enabled}
+                  pending={browserNotifications.pending}
+                  permission={browserNotifications.permission}
+                  onToggle={() => void browserNotifications.toggle()}
+                />
+              ) : null}
               <PdfExportButton
                 readings={rangeReadings}
                 range={range}
                 displayName={patient.displayName}
                 unit={unit}
                 locale={locale}
+                timeZone={timeZone}
               />
             </div>
           )}
@@ -737,6 +772,7 @@ export function ProfilePage({
                   displayName={patient.displayName}
                   unit={unit}
                   locale={locale}
+                  timeZone={timeZone}
                 />
                 <DropdownMenuItem onSelect={() => setShareOpen(true)}>
                   <Share2 />
@@ -758,14 +794,24 @@ export function ProfilePage({
             </DropdownMenu>
           </div>
         ) : (
-          <div className="relative mt-4 border-t border-border/60 pt-4">
+          <div className="relative mt-4 flex gap-2 border-t border-border/60 pt-4 sm:hidden">
+            {browserNotifications.supported ? (
+              <NotificationToggle
+                enabled={browserNotifications.enabled}
+                pending={browserNotifications.pending}
+                permission={browserNotifications.permission}
+                onToggle={() => void browserNotifications.toggle()}
+                className="flex-1"
+              />
+            ) : null}
             <PdfExportButton
               readings={rangeReadings}
               range={range}
               displayName={patient.displayName}
               unit={unit}
               locale={locale}
-              className="w-full sm:hidden"
+              timeZone={timeZone}
+              className="flex-1"
             />
           </div>
         )}
@@ -776,6 +822,7 @@ export function ProfilePage({
           reading={latestReading}
           unit={unit}
           locale={locale}
+          timeZone={timeZone}
           canManage={canManage}
           onAdd={openAddDialog}
         />
@@ -785,6 +832,7 @@ export function ProfilePage({
             value={range}
             preset={rangePreset}
             locale={locale}
+            timeZone={timeZone}
             onChange={(next, preset) => {
               setRange(next);
               setRangePreset(preset);
@@ -795,9 +843,19 @@ export function ProfilePage({
         <StatsOverview readings={rangeReadings} unit={unit} locale={locale} />
 
         <div className="grid gap-5">
-          <GlucoseTrendChart readings={rangeReadings} unit={unit} locale={locale} />
+          <GlucoseTrendChart
+            readings={rangeReadings}
+            unit={unit}
+            locale={locale}
+            timeZone={timeZone}
+          />
           <TimeInRangeChart readings={rangeReadings} locale={locale} />
-          <AveragesChart readings={rangeReadings} unit={unit} locale={locale} />
+          <AveragesChart
+            readings={rangeReadings}
+            unit={unit}
+            locale={locale}
+            timeZone={timeZone}
+          />
         </div>
 
         <div className="space-y-3">
@@ -832,6 +890,7 @@ export function ProfilePage({
             readings={filteredReadings}
             unit={unit}
             locale={locale}
+            timeZone={timeZone}
             canManage={canManage}
             onEdit={openEditDialog}
             onDelete={setDeletingReading}

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidTimeZone, DEFAULT_TIMEZONE } from "@/lib/timezone";
 import {
   DIABETES_TYPES,
   GLUCOSE_UNITS,
@@ -56,6 +57,11 @@ export const patientInputSchema = z.object({
   birthYear: birthYearSchema.optional(),
   diabetesType: z.enum(DIABETES_TYPES).optional().nullable(),
   preferredUnit: z.enum(GLUCOSE_UNITS).optional().default("mg/dL"),
+  timezone: z
+    .string()
+    .optional()
+    .default(DEFAULT_TIMEZONE)
+    .refine((value) => isValidTimeZone(value), "Invalid timezone"),
   isPublic: z.boolean().optional().default(false),
 });
 
@@ -65,6 +71,7 @@ export const patientUpdateSchema = z.object({
   birthYear: birthYearSchema.optional(),
   diabetesType: z.enum(DIABETES_TYPES).optional().nullable(),
   preferredUnit: z.enum(GLUCOSE_UNITS).optional(),
+  timezone: z.string().refine((value) => isValidTimeZone(value), "Invalid timezone").optional(),
   isPublic: z.boolean().optional(),
 });
 
@@ -73,7 +80,9 @@ export const insulinTypeInputSchema = z.object({
   kind: z.enum(INSULIN_KINDS),
 });
 
-export const insulinTypeUpdateSchema = insulinTypeInputSchema.partial();
+export const insulinTypeUpdateSchema = insulinTypeInputSchema.partial().extend({
+  archived: z.boolean().optional(),
+});
 
 const insulinDoseSchema = z.object({
   insulinTypeId: idSchema,
@@ -126,6 +135,7 @@ const migrationInsulinTypeSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().trim().min(1).max(60),
   kind: z.enum(INSULIN_KINDS),
+  archived: z.boolean().optional().default(false),
 });
 
 const migrationReadingSchema = z.object({
@@ -154,6 +164,7 @@ const migrationPatientSchema = z.object({
   birthYear: z.number().int().min(1900).max(new Date().getFullYear()).nullable().optional(),
   diabetesType: z.enum(DIABETES_TYPES).nullable().optional(),
   preferredUnit: z.enum(GLUCOSE_UNITS).default("mg/dL"),
+  timezone: z.string().default(DEFAULT_TIMEZONE),
   insulinTypes: z.array(migrationInsulinTypeSchema).max(25),
   readings: z.array(migrationReadingSchema).max(5000),
 });

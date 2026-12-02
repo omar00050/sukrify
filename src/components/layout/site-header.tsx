@@ -9,6 +9,7 @@ import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { UserMenu } from "@/components/layout/user-menu";
 import { Button } from "@/components/ui/button";
+import { InstallAppButton } from "@/components/pwa/install-app-button";
 
 export function SiteHeader() {
   const t = useTranslations("Common");
@@ -33,6 +34,7 @@ export function SiteHeader() {
           </nav>
         </div>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <InstallAppButton />
           <LanguageSwitcher />
           <ThemeToggle />
           {status === "unauthenticated" ? (

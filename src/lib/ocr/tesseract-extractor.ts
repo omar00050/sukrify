@@ -87,6 +87,7 @@ export class TesseractSevenSegmentExtractor implements ReadingExtractor {
 
   async extract({
     image,
+    timeZone,
     signal,
     onProgress,
   }: ReadingExtractorInput): Promise<ReadingExtraction> {
@@ -169,7 +170,7 @@ export class TesseractSevenSegmentExtractor implements ReadingExtractor {
       let measuredAt: string | null = null;
       let dateAssumedYear = false;
       if (dateParts && timeParts) {
-        const inferred = inferMeterDate(dateParts, timeParts);
+        const inferred = inferMeterDate(dateParts, timeParts, timeZone);
         measuredAt = inferred.measuredAt.toISOString();
         dateAssumedYear = true;
       }

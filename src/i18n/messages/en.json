@@ -215,7 +215,17 @@
     "notSpecified": "Not specified",
     "deleteInsulinTitle": "Delete insulin type?",
     "deleteInsulinDesc": "This type will be removed from the list. A type used by saved readings cannot be deleted.",
-    "deleteButton": "Delete profile"
+    "deleteButton": "Delete profile",
+    "insulinArchived": "Insulin type archived",
+    "insulinRestored": "Insulin type restored",
+    "archivedBadge": "Archived",
+    "archivedInsulinTypes": "Archived types",
+    "archiveInsulin": "Archive",
+    "archiveInsulinTitle": "Archive insulin type?",
+    "archiveInsulinDesc": "This type will be hidden for new readings, while existing readings, the public profile, and PDF reports keep its name and doses.",
+    "restoreInsulin": "Restore",
+    "timezone": "Timezone",
+    "timezoneHint": "All readings, day grouping, ranges, and reports use this timezone."
   },
   "Profile": {
     "latest": "Latest reading",
@@ -319,7 +329,9 @@
     "specialToggle": "Special meter value",
     "normalValue": "Numeric value",
     "reviewTitle": "Review the extracted reading",
-    "reviewDesc": "Nothing is saved yet. Check the value, date, and time, then confirm."
+    "reviewDesc": "Nothing is saved yet. Check the value, date, and time, then confirm.",
+    "archivedOption": "Archived",
+    "timezoneHint": "Patient local time: {timezone}"
   },
   "Status": {
     "veryLow": "Very low",
@@ -571,7 +583,9 @@
     "disclaimer": "Sokra is a tracking tool and is not a substitute for medical advice.",
     "sources": "Range categories follow ADA and the International Consensus on Time in Range.",
     "rights": "© {year} Sokra",
-    "privacy": "Profile privacy"
+    "privacy": "Profile privacy",
+    "allRights": "All rights reserved to",
+    "madeWith": "Made with"
   },
   "Time": {
     "at": "at"
@@ -600,6 +614,36 @@
     "export": "Export PDF",
     "exporting": "Creating report…",
     "exportFailed": "Couldn't create the report. Please try again.",
-    "downloadSuccess": "PDF report created"
+    "downloadSuccess": "PDF report created",
+    "timezone": "Time zone"
+  },
+  "Notifications": {
+    "enable": "Notify me of new readings",
+    "enabled": "Notifications on",
+    "pending": "Requesting permission…",
+    "title": "Reading notifications",
+    "denied": "Notifications are blocked for this site in your browser settings.",
+    "enableError": "Could not enable notifications. Check your browser settings.",
+    "enabledToast": "You will be notified of new readings while this page stays open.",
+    "disabledToast": "Browser notifications turned off.",
+    "notificationTitle": "Sokra · {name}",
+    "notificationBody": "{value} {unit} · {status}"
+  },
+  "Pwa": {
+    "install": "Install app",
+    "bannerTitle": "Install Sokra on your device",
+    "bannerDesc": "Open it full-screen and keep your local data handy, even offline.",
+    "installAction": "Install",
+    "notNow": "Not now",
+    "iosTitle": "Install Sokra on iPhone or iPad",
+    "iosDesc": "Safari does not show an install button. Use Share and then Add to Home Screen.",
+    "iosStep1": "Tap the Share button in Safari.",
+    "iosStep2": "Choose Add to Home Screen.",
+    "iosStep3": "Tap Add.",
+    "iosDone": "Done",
+    "updateAvailable": "A new version of Sokra is available.",
+    "refresh": "Refresh",
+    "installed": "App installed",
+    "installHint": "Install app"
   }
 }

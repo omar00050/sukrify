@@ -3,10 +3,10 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "Sokra — Glucose tracking",
+    name: "Sokra",
     short_name: "Sokra",
     description:
-      "Log blood glucose readings, track trends, and share a clear profile with your doctor.",
+      "تتبّع قراءات سكر الدم، افهم الاتجاهات، وشارك ملفاً واضحاً مع طبيبك. Log blood glucose readings, track trends, and share a clear profile with your doctor.",
     start_url: "/dashboard",
     scope: "/",
     display: "standalone",
@@ -28,6 +28,12 @@ export default function manifest(): MetadataRoute.Manifest {
         sizes: "512x512",
         type: "image/png",
         purpose: "any",
+      },
+      {
+        src: "/icons/maskable-192.png",
+        sizes: "192x192",
+        type: "image/png",
+        purpose: "maskable",
       },
       {
         src: "/icons/maskable-512.png",

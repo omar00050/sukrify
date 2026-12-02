@@ -215,7 +215,17 @@
     "notSpecified": "غير محدد",
     "deleteInsulinTitle": "حذف نوع الأنسولين؟",
     "deleteInsulinDesc": "سيتم حذف هذا النوع من القائمة. لا يمكن حذف نوع مستخدم في قراءات محفوظة.",
-    "deleteButton": "حذف الملف"
+    "deleteButton": "حذف الملف",
+    "insulinArchived": "تمت أرشفة نوع الأنسولين",
+    "insulinRestored": "تمت استعادة نوع الأنسولين",
+    "archivedBadge": "مؤرشف",
+    "archivedInsulinTypes": "أنواع مؤرشفة",
+    "archiveInsulin": "أرشفة",
+    "archiveInsulinTitle": "أرشفة نوع الأنسولين؟",
+    "archiveInsulinDesc": "سيختفي هذا النوع من قوائم القراءات الجديدة، لكن القراءات القديمة والملف العام وتقارير PDF ستحتفظ باسمه وجرعاته.",
+    "restoreInsulin": "استعادة",
+    "timezone": "المنطقة الزمنية",
+    "timezoneHint": "تُعرض وتُجمّع كل القراءات والتقارير بهذا التوقيت."
   },
   "Profile": {
     "latest": "آخر قراءة",
@@ -319,7 +329,9 @@
     "specialToggle": "قيمة خاصة من الجهاز",
     "normalValue": "قيمة رقمية",
     "reviewTitle": "راجع القراءة المستخرجة",
-    "reviewDesc": "لم يُحفظ شيء بعد. تأكد من القيمة والتاريخ والوقت ثم أكّد الحفظ."
+    "reviewDesc": "لم يُحفظ شيء بعد. تأكد من القيمة والتاريخ والوقت ثم أكّد الحفظ.",
+    "archivedOption": "مؤرشف",
+    "timezoneHint": "التوقيت المحلي للمريض: {timezone}"
   },
   "Status": {
     "veryLow": "منخفض جداً",
@@ -571,7 +583,9 @@
     "disclaimer": "Sokra أداة لتتبع القراءات وليست بديلاً عن الاستشارة الطبية.",
     "sources": "النطاقات المرجعية وفق ADA وInternational Consensus on Time in Range.",
     "rights": "© {year} Sokra",
-    "privacy": "خصوصية الملفات"
+    "privacy": "خصوصية الملفات",
+    "allRights": "جميع الحقوق محفوظة لـ",
+    "madeWith": "صُنع بـ"
   },
   "Time": {
     "at": "في"
@@ -600,6 +614,36 @@
     "export": "تصدير PDF",
     "exporting": "جارٍ إنشاء التقرير…",
     "exportFailed": "تعذّر إنشاء التقرير. حاول مرة أخرى.",
-    "downloadSuccess": "تم إنشاء تقرير PDF"
+    "downloadSuccess": "تم إنشاء تقرير PDF",
+    "timezone": "المنطقة الزمنية"
+  },
+  "Notifications": {
+    "enable": "نبّهني عند وصول قراءات جديدة",
+    "enabled": "التنبيهات مفعّلة",
+    "pending": "جارٍ طلب الإذن…",
+    "title": "إشعارات القراءات",
+    "denied": "الإشعارات محظورة من إعدادات المتصفح لهذا الموقع.",
+    "enableError": "تعذّر تفعيل الإشعارات. تحقق من إعدادات المتصفح.",
+    "enabledToast": "ستصلك إشعارات القراءات الجديدة ما دامت الصفحة مفتوحة.",
+    "disabledToast": "تم إيقاف إشعارات المتصفح.",
+    "notificationTitle": "Sokra · {name}",
+    "notificationBody": "{value} {unit} · {status}"
+  },
+  "Pwa": {
+    "install": "تثبيت التطبيق",
+    "bannerTitle": "ثبّت Sokra على جهازك",
+    "bannerDesc": "افتحه بملء الشاشة واحتفظ ببياناتك المحلية جاهزة حتى دون اتصال.",
+    "installAction": "تثبيت",
+    "notNow": "لاحقاً",
+    "iosTitle": "تثبيت Sokra على iPhone أو iPad",
+    "iosDesc": "متصفح Safari لا يعرض زر تثبيت. استخدم زر المشاركة ثم «إضافة إلى الشاشة الرئيسية».",
+    "iosStep1": "اضغط زر المشاركة في Safari.",
+    "iosStep2": "اختر «إضافة إلى الشاشة الرئيسية».",
+    "iosStep3": "اضغط «إضافة».",
+    "iosDone": "تم",
+    "updateAvailable": "يتوفر إصدار جديد من Sokra.",
+    "refresh": "تحديث",
+    "installed": "تم تثبيت التطبيق",
+    "installHint": "تثبيت التطبيق"
   }
 }

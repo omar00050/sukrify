@@ -3,6 +3,7 @@ import type {
   InsulinDoseDTO,
   InsulinTypeDTO,
   InsulinTypeInput,
+  InsulinTypeUpdateInput,
   LocalPatientRecord,
   OwnerPatient,
   PatientInput,
@@ -12,6 +13,7 @@ import type {
 } from "@/types/domain";
 import { normalizeReadingValue, sortReadingsDescending } from "@/lib/glucose";
 import { getClientId } from "@/lib/data/client-id";
+import { DEFAULT_TIMEZONE } from "@/lib/timezone";
 import {
   getLocalSnapshot,
   setLocalSnapshot,
@@ -29,7 +31,7 @@ export interface DataRepository {
   updateInsulinType(
     patientId: string,
     typeId: string,
-    input: Partial<InsulinTypeInput>,
+    input: InsulinTypeUpdateInput,
   ): Promise<InsulinTypeDTO>;
   deleteInsulinType(patientId: string, typeId: string): Promise<void>;
   createReadings(patientId: string, inputs: ReadingInput[]): Promise<ReadingDTO[]>;
@@ -67,6 +69,7 @@ class LocalRepository implements DataRepository {
       birthYear: input.birthYear ?? null,
       diabetesType: input.diabetesType ?? null,
       preferredUnit: input.preferredUnit ?? "mg/dL",
+      timezone: input.timezone ?? DEFAULT_TIMEZONE,
       isPublic: false,
       insulinTypes: [],
       readings: [],
@@ -88,6 +91,7 @@ class LocalRepository implements DataRepository {
     if (input.birthYear !== undefined) patient.birthYear = input.birthYear;
     if (input.diabetesType !== undefined) patient.diabetesType = input.diabetesType;
     if (input.preferredUnit !== undefined) patient.preferredUnit = input.preferredUnit;
+    if (input.timezone !== undefined) patient.timezone = input.timezone;
     patient.isPublic = false;
     patient.updatedAt = new Date().toISOString();
     setLocalSnapshot(snapshot);
@@ -113,12 +117,15 @@ class LocalRepository implements DataRepository {
     ) {
       throw new DataError("conflict", 409);
     }
-    if (patient.insulinTypes.length >= 25) throw new DataError("too_many_insulin_types", 400);
+    if (patient.insulinTypes.filter((item) => !item.archived).length >= 25) {
+      throw new DataError("too_many_insulin_types", 400);
+    }
     const type: InsulinTypeDTO = {
       id: `li_${nanoid(18)}`,
       patientId,
       name: input.name.trim(),
       kind: input.kind,
+      archived: false,
       createdAt: new Date().toISOString(),
     };
     patient.insulinTypes.push(type);
@@ -130,7 +137,7 @@ class LocalRepository implements DataRepository {
   async updateInsulinType(
     patientId: string,
     typeId: string,
-    input: Partial<InsulinTypeInput>,
+    input: InsulinTypeUpdateInput,
   ): Promise<InsulinTypeDTO> {
     const snapshot = getLocalSnapshot();
     const patient = snapshot.patients.find((item) => item.id === patientId);
@@ -148,6 +155,7 @@ class LocalRepository implements DataRepository {
     }
     type.name = nextName;
     if (input.kind) type.kind = input.kind;
+    if (input.archived !== undefined) type.archived = input.archived;
     for (const reading of patient.readings) {
       for (const dose of reading.insulinDoses) {
         if (dose.insulinTypeId === typeId) {
@@ -164,13 +172,9 @@ class LocalRepository implements DataRepository {
     const snapshot = getLocalSnapshot();
     const patient = snapshot.patients.find((item) => item.id === patientId);
     if (!patient) throw new DataError("not_found", 404);
-    const used = patient.readings.some((reading) =>
-      reading.insulinDoses.some((dose) => dose.insulinTypeId === typeId),
-    );
-    if (used) throw new DataError("insulin_type_in_use", 409);
-    const index = patient.insulinTypes.findIndex((item) => item.id === typeId);
-    if (index < 0) throw new DataError("not_found", 404);
-    patient.insulinTypes.splice(index, 1);
+    const type = patient.insulinTypes.find((item) => item.id === typeId);
+    if (!type) throw new DataError("not_found", 404);
+    type.archived = true;
     patient.updatedAt = new Date().toISOString();
     setLocalSnapshot(snapshot);
   }
@@ -182,7 +186,7 @@ class LocalRepository implements DataRepository {
     const now = new Date().toISOString();
     const created: ReadingDTO[] = [];
     for (const input of inputs) {
-      const doses = this.buildDoses(patient, input);
+      const doses = this.buildDoses(patient, input, new Set());
       const reading: ReadingDTO = {
         id: `lr_${nanoid(18)}`,
         patientId,
@@ -216,6 +220,7 @@ class LocalRepository implements DataRepository {
     const index = patient.readings.findIndex((item) => item.id === readingId);
     if (index < 0) throw new DataError("not_found", 404);
     const existing = patient.readings[index];
+    const allowedArchived = new Set(existing.insulinDoses.map((dose) => dose.insulinTypeId));
     const updated: ReadingDTO = {
       ...existing,
       value: normalizeReadingValue(input.value, input.special),
@@ -224,7 +229,7 @@ class LocalRepository implements DataRepository {
       context: input.context ?? null,
       note: input.note?.trim() || null,
       source: input.source ?? existing.source,
-      insulinDoses: this.buildDoses(patient, input),
+      insulinDoses: this.buildDoses(patient, input, allowedArchived),
       updatedAt: new Date().toISOString(),
     };
     patient.readings[index] = updated;
@@ -245,10 +250,17 @@ class LocalRepository implements DataRepository {
     setLocalSnapshot(snapshot);
   }
 
-  private buildDoses(patient: LocalPatientRecord, input: ReadingInput): InsulinDoseDTO[] {
+  private buildDoses(
+    patient: LocalPatientRecord,
+    input: ReadingInput,
+    allowedArchived: Set<string>,
+  ): InsulinDoseDTO[] {
     return (input.insulinDoses ?? []).map((dose) => {
       const type = patient.insulinTypes.find((item) => item.id === dose.insulinTypeId);
       if (!type) throw new DataError("invalid_insulin_type", 400);
+      if (type.archived && !allowedArchived.has(type.id)) {
+        throw new DataError("invalid_insulin_type", 400);
+      }
       return {
         id: `ld_${nanoid(18)}`,
         insulinTypeId: type.id,
@@ -334,7 +346,7 @@ class RemoteRepository implements DataRepository {
   async updateInsulinType(
     patientId: string,
     typeId: string,
-    input: Partial<InsulinTypeInput>,
+    input: InsulinTypeUpdateInput,
   ): Promise<InsulinTypeDTO> {
     const data = await apiFetch<{ insulinType: InsulinTypeDTO }>(
       `/api/patients/${encodeURIComponent(patientId)}/insulin-types/${encodeURIComponent(typeId)}`,

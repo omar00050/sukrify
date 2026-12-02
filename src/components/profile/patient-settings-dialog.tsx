@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Pencil, Plus, Settings2, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil, Plus, Settings2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
   InsulinKind,
@@ -72,6 +72,7 @@ export function PatientSettingsDialog({
   >(null);
   const [deleteType, setDeleteType] = useState<InsulinTypeDTO | null>(null);
   const [deleteTypePending, setDeleteTypePending] = useState(false);
+  const [restorePending, setRestorePending] = useState<string | null>(null);
   const [deletePatientOpen, setDeletePatientOpen] = useState(false);
   const [deletePatientPending, setDeletePatientPending] = useState(false);
 
@@ -88,21 +89,45 @@ export function PatientSettingsDialog({
     }
   }
 
-  async function removeInsulinType() {
+  async function archiveInsulinType() {
     if (!deleteType) return;
     setDeleteTypePending(true);
     try {
-      await repository.deleteInsulinType(patient.id, deleteType.id);
+      const archived = await repository.updateInsulinType(patient.id, deleteType.id, {
+        archived: true,
+      });
       onPatientChange({
         ...patient,
-        insulinTypes: patient.insulinTypes.filter((type) => type.id !== deleteType.id),
+        insulinTypes: patient.insulinTypes.map((type) =>
+          type.id === archived.id ? archived : type,
+        ),
       });
-      toast.success(tPatient("insulinDeleted"));
+      toast.success(tPatient("insulinArchived"));
       setDeleteType(null);
     } catch (error) {
       toast.error(getErrorMessage(error));
     } finally {
       setDeleteTypePending(false);
+    }
+  }
+
+  async function restoreInsulinType(type: InsulinTypeDTO) {
+    setRestorePending(type.id);
+    try {
+      const restored = await repository.updateInsulinType(patient.id, type.id, {
+        archived: false,
+      });
+      onPatientChange({
+        ...patient,
+        insulinTypes: patient.insulinTypes.map((item) =>
+          item.id === restored.id ? restored : item,
+        ),
+      });
+      toast.success(tPatient("insulinRestored"));
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    } finally {
+      setRestorePending(null);
     }
   }
 
@@ -143,6 +168,7 @@ export function PatientSettingsDialog({
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     <Badge variant="secondary">{patient.preferredUnit}</Badge>
+                    <Badge variant="secondary">{patient.timezone}</Badge>
                     {patient.birthYear ? <Badge variant="secondary">{patient.birthYear}</Badge> : null}
                     {patient.diabetesType ? (
                       <Badge variant="secondary">{tDiabetes(patient.diabetesType)}</Badge>
@@ -208,38 +234,86 @@ export function PatientSettingsDialog({
                   {tPatient("noInsulinTypes")}
                 </p>
               ) : (
-                <ul className="mt-3 space-y-1.5">
-                  {patient.insulinTypes.map((type) => (
-                    <li
-                      key={type.id}
-                      className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[13px] font-medium">{type.name}</p>
-                        <p className="text-[10px] text-muted-foreground">{tKind(type.kind)}</p>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={tCommon("edit")}
-                        onClick={() => setInsulinDialog({ mode: "edit", type })}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={tCommon("delete")}
-                        onClick={() => setDeleteType(type)}
-                        className="text-muted-foreground hover:text-destructive"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
+                <div className="mt-3 space-y-3">
+                  <ul className="space-y-1.5">
+                    {patient.insulinTypes
+                      .filter((type) => !type.archived)
+                      .map((type) => (
+                        <li
+                          key={type.id}
+                          className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[13px] font-medium">{type.name}</p>
+                            <p className="text-[10px] text-muted-foreground">{tKind(type.kind)}</p>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={tCommon("edit")}
+                            onClick={() => setInsulinDialog({ mode: "edit", type })}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={tPatient("archiveInsulin")}
+                            onClick={() => setDeleteType(type)}
+                            className="text-muted-foreground hover:text-destructive"
+                          >
+                            <Archive className="h-3.5 w-3.5" />
+                          </Button>
+                        </li>
+                      ))}
+                  </ul>
+                  {patient.insulinTypes.some((type) => !type.archived) ? null : (
+                    <p className="rounded-lg bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+                      {tPatient("noActiveInsulinTypes")}
+                    </p>
+                  )}
+                  {patient.insulinTypes.some((type) => type.archived) ? (
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+                        {tPatient("archivedInsulinTypes")}
+                      </p>
+                      <ul className="space-y-1.5">
+                        {patient.insulinTypes
+                          .filter((type) => type.archived)
+                          .map((type) => (
+                            <li
+                              key={type.id}
+                              className="flex items-center gap-2 rounded-lg border border-border/50 bg-muted/10 px-3 py-2 opacity-80"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <p className="truncate text-[13px] font-medium">{type.name}</p>
+                                  <Badge variant="secondary">{tPatient("archivedBadge")}</Badge>
+                                </div>
+                                <p className="text-[10px] text-muted-foreground">{tKind(type.kind)}</p>
+                              </div>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={tPatient("restoreInsulin")}
+                                onClick={() => restoreInsulinType(type)}
+                                disabled={restorePending === type.id}
+                              >
+                                {restorePending === type.id ? (
+                                  <Spinner />
+                                ) : (
+                                  <ArchiveRestore className="h-3.5 w-3.5" />
+                                )}
+                              </Button>
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
               )}
             </section>
 
@@ -312,10 +386,10 @@ export function PatientSettingsDialog({
         onOpenChange={(next) => {
           if (!next && !deleteTypePending) setDeleteType(null);
         }}
-        title={tPatient("deleteInsulinTitle")}
-        description={tPatient("deleteInsulinDesc")}
-        confirmLabel={tCommon("delete")}
-        onConfirm={removeInsulinType}
+        title={tPatient("archiveInsulinTitle")}
+        description={tPatient("archiveInsulinDesc")}
+        confirmLabel={tPatient("archiveInsulin")}
+        onConfirm={archiveInsulinType}
         pending={deleteTypePending}
       />
 

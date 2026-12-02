@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { GlucoseUnit, InsulinKind, OwnerPatient, ReadingContext } from "@/types/domain";
 import { READING_CONTEXTS } from "@/types/domain";
+import { activeInsulinTypes } from "@/lib/insulin";
 import {
   effectiveDecision,
   type BatchDraft,
@@ -74,6 +75,7 @@ export function BatchDraftRow({
   const tKind = useTranslations("InsulinKind");
   const reduceMotion = useReducedMotion();
   const isProcessing = draft.ocrStatus === "queued" || draft.ocrStatus === "processing";
+  const activeTypes = activeInsulinTypes(patient.insulinTypes);
   const SourceIcon = SOURCE_ICONS[draft.source];
   const sourceLabel =
     draft.source === "camera"
@@ -117,7 +119,7 @@ export function BatchDraftRow({
   const shouldShowIssue = showIssue || draft.ocrStatus === "error";
 
   function addDose() {
-    const first = patient.insulinTypes[0];
+    const first = activeTypes[0];
     if (!first) return;
     onUpdate({
       doses: [
@@ -409,7 +411,7 @@ export function BatchDraftRow({
                       <Label className="text-[10px] text-muted-foreground">
                         {tReading("insulinOptional")}
                       </Label>
-                      {patient.insulinTypes.length > 0 ? (
+                      {activeTypes.length > 0 ? (
                         <Button
                           type="button"
                           variant="ghost"
@@ -438,7 +440,7 @@ export function BatchDraftRow({
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {patient.insulinTypes.map((type) => (
+                            {activeTypes.map((type) => (
                               <SelectItem key={type.id} value={type.id}>
                                 {type.name} · {tKind(type.kind as InsulinKind)}
                               </SelectItem>
@@ -478,7 +480,7 @@ export function BatchDraftRow({
                         </Button>
                       </div>
                     ))}
-                    {patient.insulinTypes.length === 0 ? (
+                    {activeTypes.length === 0 ? (
                       <p className="text-[9px] text-muted-foreground">{tReading("noInsulinTypes")}</p>
                     ) : null}
                   </div>

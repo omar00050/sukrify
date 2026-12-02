@@ -7,6 +7,7 @@ import type {
 } from "@/types/domain";
 import type { OcrWarning } from "@/lib/ocr";
 import { fromDisplayGlucose, normalizeReadingValue } from "@/lib/glucose";
+import { parseZonedDateTimeLocal } from "@/lib/timezone";
 
 export interface DraftDose {
   key: string;
@@ -65,11 +66,15 @@ export function draftMgValue(draft: BatchDraft, unit: GlucoseUnit): number | nul
   return value;
 }
 
-export function validateDraft(draft: BatchDraft, unit: GlucoseUnit): DraftIssue | null {
+export function validateDraft(
+  draft: BatchDraft,
+  unit: GlucoseUnit,
+  timeZone: string,
+): DraftIssue | null {
   if (draft.ocrStatus === "queued" || draft.ocrStatus === "processing") return "processing";
   if (draftMgValue(draft, unit) == null) return "value";
-  const measured = new Date(draft.measuredAt);
-  if (Number.isNaN(measured.getTime())) return "date";
+  const measured = parseZonedDateTimeLocal(draft.measuredAt, timeZone);
+  if (!measured || Number.isNaN(measured.getTime())) return "date";
   if (measured.getTime() > Date.now() + 5 * 60_000) return "future";
   for (const dose of draft.doses) {
     const units = Number(dose.units.replace(",", "."));
@@ -81,11 +86,12 @@ export function validateDraft(draft: BatchDraft, unit: GlucoseUnit): DraftIssue 
 export function draftCandidate(
   draft: BatchDraft,
   unit: GlucoseUnit,
+  timeZone: string,
 ): Pick<ReadingInput, "value" | "special" | "measuredAt"> | null {
   const value = draftMgValue(draft, unit);
   if (value == null) return null;
-  const measured = new Date(draft.measuredAt);
-  if (Number.isNaN(measured.getTime())) return null;
+  const measured = parseZonedDateTimeLocal(draft.measuredAt, timeZone);
+  if (!measured || Number.isNaN(measured.getTime())) return null;
   return {
     value,
     special: draft.special,
@@ -93,11 +99,17 @@ export function draftCandidate(
   };
 }
 
-export function draftToReadingInput(draft: BatchDraft, unit: GlucoseUnit): ReadingInput {
+export function draftToReadingInput(
+  draft: BatchDraft,
+  unit: GlucoseUnit,
+  timeZone: string,
+): ReadingInput {
   return {
     value: draftMgValue(draft, unit) ?? normalizeReadingValue(0, draft.special),
     special: draft.special,
-    measuredAt: new Date(draft.measuredAt).toISOString(),
+    measuredAt:
+      parseZonedDateTimeLocal(draft.measuredAt, timeZone)?.toISOString() ??
+      new Date().toISOString(),
     context: draft.context,
     note: draft.note.trim() || null,
     source: draft.source,

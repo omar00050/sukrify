@@ -32,6 +32,7 @@ export async function POST(request: Request) {
         birthYear: data.birthYear ?? null,
         diabetesType: data.diabetesType ?? null,
         preferredUnit: data.preferredUnit,
+        timezone: data.timezone,
         isPublic: data.isPublic,
       },
       include: patientSummaryInclude,

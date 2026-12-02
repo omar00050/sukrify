@@ -74,7 +74,11 @@ export async function DELETE(_request: Request, context: { params: Promise<{ id:
       select: { id: true },
     });
     if (!patient) throw new ApiError(404, "not_found");
-    await prisma.patient.delete({ where: { id } });
+    await prisma.$transaction([
+      prisma.reading.deleteMany({ where: { patientId: id } }),
+      prisma.insulinType.deleteMany({ where: { patientId: id } }),
+      prisma.patient.delete({ where: { id } }),
+    ]);
     await emitPatientEvent(id, { type: "profile:deleted" });
     return Response.json({ ok: true });
   } catch (error) {
