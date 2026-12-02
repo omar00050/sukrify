@@ -1,0 +1,616 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
+import { nanoid } from "nanoid";
+import {
+  ArrowLeft,
+  Camera,
+  Images,
+  Info,
+  ListPlus,
+  Save,
+  Sparkles,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { GlucoseUnit, OwnerPatient } from "@/types/domain";
+import type { DataRepository } from "@/lib/data/repository";
+import { useErrorMessage } from "@/hooks/use-error-message";
+import { findDuplicateKind, toDisplayGlucose } from "@/lib/glucose";
+import { toDateTimeLocalValue } from "@/lib/dates";
+import { getReadingExtractor } from "@/lib/ocr";
+import {
+  draftCandidate,
+  draftToReadingInput,
+  effectiveDecision,
+  validateDraft,
+  type BatchDraft,
+  type BatchSaveSummary,
+  type DuplicateInfo,
+} from "@/components/batch/batch-types";
+import { BatchDraftRow } from "@/components/batch/batch-draft-row";
+import { MeterCamera } from "@/components/camera/meter-camera";
+import { ImageCropDialog } from "@/components/ocr/image-crop-dialog";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/spinner";
+
+type BatchMode = "camera" | "upload" | "manual";
+
+interface PhotoJob {
+  id: string;
+  blob: Blob;
+}
+
+export function BatchWorkspace({
+  patient,
+  repository,
+  initialMode,
+}: {
+  patient: OwnerPatient;
+  repository: DataRepository;
+  initialMode: BatchMode;
+}) {
+  const t = useTranslations("Batch");
+  const tCommon = useTranslations("Common");
+  const tOcr = useTranslations("Ocr");
+  const getErrorMessage = useErrorMessage();
+  const router = useRouter();
+  const unit: GlucoseUnit = patient.preferredUnit;
+
+  const [mode, setMode] = useState<BatchMode>(initialMode);
+  const [drafts, setDrafts] = useState<BatchDraft[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [summary, setSummary] = useState<BatchSaveSummary | null>(null);
+  const [attemptedSave, setAttemptedSave] = useState(false);
+  const [cropQueue, setCropQueue] = useState<File[]>([]);
+  const [cropIndex, setCropIndex] = useState(0);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const queueRef = useRef<PhotoJob[]>([]);
+  const runningRef = useRef(false);
+  const mountedRef = useRef(true);
+  const blobsRef = useRef(new Map<string, Blob>());
+  const imageUrlsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      queueRef.current = [];
+      for (const url of imageUrlsRef.current) URL.revokeObjectURL(url);
+      imageUrlsRef.current.clear();
+      blobsRef.current.clear();
+    };
+  }, []);
+
+  const updateDraft = useCallback((id: string, patch: Partial<BatchDraft>) => {
+    setDrafts((current) =>
+      current.map((draft) => (draft.id === id ? { ...draft, ...patch } : draft)),
+    );
+  }, []);
+
+  async function processQueue() {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    try {
+      while (mountedRef.current && queueRef.current.length > 0) {
+        const job = queueRef.current.shift()!;
+        updateDraft(job.id, { ocrStatus: "processing" });
+        try {
+          const extraction = await getReadingExtractor().extract({ image: job.blob });
+          if (!mountedRef.current) return;
+          const patch: Partial<BatchDraft> = {
+            ocrStatus: "ready",
+            confidence: extraction.confidence,
+            warnings: extraction.warnings,
+            dateAssumedYear: extraction.dateAssumedYear,
+            value:
+              extraction.value != null && !extraction.special
+                ? String(toDisplayGlucose(extraction.value, unit))
+                : "",
+            special: extraction.special,
+            expanded:
+              extraction.warnings.includes("low_confidence") ||
+              Boolean(extraction.special) ||
+              !extraction.value,
+          };
+          if (extraction.measuredAt) {
+            patch.measuredAt = toDateTimeLocalValue(extraction.measuredAt);
+          }
+          updateDraft(job.id, patch);
+        } catch (error) {
+          console.warn("[ocr] extraction failed", error);
+          if (!mountedRef.current) return;
+          updateDraft(job.id, {
+            ocrStatus: "error",
+            confidence: null,
+            warnings: [],
+            expanded: true,
+          });
+        }
+      }
+    } finally {
+      runningRef.current = false;
+      if (mountedRef.current && queueRef.current.length > 0) void processQueue();
+    }
+  }
+
+  function addPhoto(blob: Blob, source: "camera" | "upload") {
+    const id = nanoid(12);
+    const imageUrl = URL.createObjectURL(blob);
+    imageUrlsRef.current.add(imageUrl);
+    blobsRef.current.set(id, blob);
+    const draft: BatchDraft = {
+      id,
+      source,
+      imageUrl,
+      value: "",
+      special: null,
+      measuredAt: toDateTimeLocalValue(new Date()),
+      context: null,
+      note: "",
+      doses: [],
+      ocrStatus: "queued",
+      confidence: null,
+      warnings: [],
+      dateAssumedYear: false,
+      expanded: false,
+      decision: null,
+      decisionTouched: false,
+    };
+    setDrafts((current) => [...current, draft]);
+    queueRef.current.push({ id, blob });
+    void processQueue();
+  }
+
+  function addManualRow() {
+    const draft: BatchDraft = {
+      id: nanoid(12),
+      source: "manual",
+      imageUrl: null,
+      value: "",
+      special: null,
+      measuredAt: toDateTimeLocalValue(new Date()),
+      context: null,
+      note: "",
+      doses: [],
+      ocrStatus: "ready",
+      confidence: null,
+      warnings: [],
+      dateAssumedYear: false,
+      expanded: true,
+      decision: null,
+      decisionTouched: false,
+    };
+    setDrafts((current) => [...current, draft]);
+    toast.success(t("manualRowAdded"));
+  }
+
+  function removeDraft(id: string) {
+    const draft = drafts.find((item) => item.id === id);
+    if (draft?.imageUrl) {
+      URL.revokeObjectURL(draft.imageUrl);
+      imageUrlsRef.current.delete(draft.imageUrl);
+    }
+    blobsRef.current.delete(id);
+    queueRef.current = queueRef.current.filter((job) => job.id !== id);
+    setDrafts((current) => current.filter((item) => item.id !== id));
+    toast.success(t("draftRemoved"));
+  }
+
+  function retryDraft(id: string) {
+    const blob = blobsRef.current.get(id);
+    if (!blob) return;
+    updateDraft(id, {
+      ocrStatus: "queued",
+      confidence: null,
+      warnings: [],
+      dateAssumedYear: false,
+    });
+    queueRef.current.push({ id, blob });
+    void processQueue();
+  }
+
+  function handleFiles(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []).filter((file) =>
+      file.type.startsWith("image/"),
+    );
+    event.target.value = "";
+    if (files.length === 0) {
+      toast.error(t("imageError"));
+      return;
+    }
+    setCropQueue(files);
+    setCropIndex(0);
+  }
+
+  function confirmCrop(blob: Blob) {
+    addPhoto(blob, "upload");
+    if (cropIndex + 1 < cropQueue.length) {
+      setCropIndex((current) => current + 1);
+    } else {
+      setCropQueue([]);
+      setCropIndex(0);
+    }
+  }
+
+  const duplicates = useMemo(() => {
+    const result = new Map<string, DuplicateInfo>();
+    const previous: Array<ReturnType<typeof draftCandidate>> = [];
+    for (const draft of drafts) {
+      const candidate = draftCandidate(draft, unit);
+      if (!candidate) continue;
+      const existingKind = findDuplicateKind(candidate, patient.readings);
+      const previousValid = previous.filter(
+        (item): item is NonNullable<typeof item> => Boolean(item),
+      );
+      const batchKind = findDuplicateKind(candidate, previousValid);
+      const kind =
+        existingKind === "exact" || batchKind === "exact"
+          ? "exact"
+          : existingKind === "possible" || batchKind === "possible"
+            ? "possible"
+            : null;
+      if (kind) {
+        result.set(draft.id, {
+          kind,
+          source: batchKind !== "none" ? "batch" : "existing",
+        });
+      }
+      previous.push(candidate);
+    }
+    return result;
+  }, [drafts, patient.readings, unit]);
+
+  const processingCount = drafts.filter(
+    (draft) => draft.ocrStatus === "queued" || draft.ocrStatus === "processing",
+  ).length;
+  const saveRows = drafts.filter(
+    (draft) => effectiveDecision(draft, duplicates.get(draft.id)) === "save",
+  );
+  const exactCount = [...duplicates.values()].filter(
+    (duplicate) => duplicate.kind === "exact",
+  ).length;
+
+  async function saveAll() {
+    if (processingCount > 0) {
+      toast.info(t("waitForOcr"));
+      return;
+    }
+    if (saveRows.length === 0) {
+      toast.info(t("noRowsToSave"));
+      return;
+    }
+    const invalidRows = saveRows
+      .map((draft) => ({ draft, issue: validateDraft(draft, unit) }))
+      .filter((entry) => entry.issue != null);
+    if (invalidRows.length > 0) {
+      setAttemptedSave(true);
+      setDrafts((current) =>
+        current.map((draft) =>
+          invalidRows.some((entry) => entry.draft.id === draft.id)
+            ? { ...draft, expanded: true }
+            : draft,
+        ),
+      );
+      toast.error(t("invalidRows"));
+      const first = invalidRows[0]!.draft;
+      window.setTimeout(() => {
+        document.getElementById(`draft-${first.id}`)?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }, 50);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const inputs = saveRows.map((draft) => draftToReadingInput(draft, unit));
+      const created = await repository.createReadings(patient.id, inputs);
+      if (!mountedRef.current) return;
+      setSummary({ saved: created.length, skipped: drafts.length - created.length });
+      setDrafts([]);
+      setAttemptedSave(false);
+      setMode("manual");
+      queueRef.current = [];
+      blobsRef.current.clear();
+      for (const url of imageUrlsRef.current) URL.revokeObjectURL(url);
+      imageUrlsRef.current.clear();
+      toast.success(t("batchSaved"));
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
+  }
+
+  function skipAllExact() {
+    setDrafts((current) =>
+      current.map((draft) =>
+        duplicates.get(draft.id)?.kind === "exact"
+          ? { ...draft, decision: "skip", decisionTouched: true }
+          : draft,
+      ),
+    );
+  }
+
+  const cropFile = cropQueue[cropIndex] ?? null;
+  const capturedCount = drafts.filter((draft) => draft.source === "camera").length;
+
+  return (
+    <div className="container max-w-6xl pb-28 pt-6 sm:pt-8 lg:pb-10">
+      <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <button
+            type="button"
+            onClick={() => router.push(`/profile/${patient.id}`)}
+            className="mb-2 inline-flex h-8 items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
+            {patient.fullName}
+          </button>
+          <h1 className="text-2xl font-bold tracking-[-0.03em]">{t("title")}</h1>
+          <p className="mt-1 max-w-2xl text-[12px] leading-5 text-muted-foreground">
+            {t("subtitle")}
+          </p>
+        </div>
+        <Button
+          onClick={saveAll}
+          disabled={saving || processingCount > 0 || saveRows.length === 0}
+          className="hidden shrink-0 lg:inline-flex"
+        >
+          {saving ? <Spinner /> : <Save />}
+          {saving
+            ? t("savingAll")
+            : processingCount > 0
+              ? t("processingOcr")
+              : `${t("saveAll")} (${saveRows.length})`}
+        </Button>
+      </div>
+
+      <div className="grid items-start gap-4 lg:grid-cols-[420px_minmax(0,1fr)]">
+        <div className="space-y-3 lg:sticky lg:top-20">
+          <div className="surface overflow-hidden">
+            <div className="grid grid-cols-3 border-b border-border/60 bg-muted/25 p-1.5" role="tablist">
+              {(
+                [
+                  { key: "camera", label: t("camera"), icon: Camera },
+                  { key: "upload", label: t("upload"), icon: Images },
+                  { key: "manual", label: t("manual"), icon: ListPlus },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = mode === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    role="tab"
+                    type="button"
+                    aria-selected={active}
+                    onClick={() => setMode(item.key)}
+                    className={`flex h-11 items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium transition-colors sm:h-10 ${
+                      active
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="p-3">
+              {mode === "camera" ? (
+                <MeterCamera onCapture={(blob) => addPhoto(blob, "camera")} capturedCount={capturedCount} />
+              ) : mode === "upload" ? (
+                <div className="space-y-3">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={handleFiles}
+                  />
+                  <div className="flex min-h-44 flex-col items-center justify-center rounded-xl border-2 border-dashed border-border bg-muted/20 px-5 py-8 text-center">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary-soft text-primary">
+                      <Images className="h-5 w-5" />
+                    </span>
+                    <p className="mt-3 text-[12px] leading-5 text-muted-foreground">{t("uploadHint")}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-4"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <Images />
+                      {t("choosePhotos")}
+                    </Button>
+                  </div>
+                  {cropQueue.length > 0 ? (
+                    <p className="text-center text-[10px] text-muted-foreground">
+                      {t("uploadCount", { count: cropQueue.length - cropIndex })}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="flex min-h-44 flex-col items-center justify-center rounded-xl border border-border/70 bg-muted/20 px-5 py-8 text-center">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary-soft text-primary">
+                    <ListPlus className="h-5 w-5" />
+                  </span>
+                  <p className="mt-3 max-w-xs text-[11px] leading-5 text-muted-foreground">
+                    {t("manualNotice")}
+                  </p>
+                  <Button type="button" variant="outline" size="sm" className="mt-4" onClick={addManualRow}>
+                    <ListPlus />
+                    {t("addManualRow")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="flex items-start gap-2 rounded-xl border border-border/65 bg-card/65 px-3.5 py-2.5 text-[10px] leading-5 text-muted-foreground">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+            <div>
+              <p>{t("queueNote")}</p>
+              <p className="mt-0.5 text-muted-foreground/75">{t("processHint")}</p>
+            </div>
+          </div>
+          <div className="rounded-xl border border-border/65 bg-card/65 px-3.5 py-2.5 text-[10px] leading-5 text-muted-foreground">
+            <p className="font-medium text-foreground">{t("duplicatesTitle")}</p>
+            <p className="mt-0.5">{t("duplicatesDesc")}</p>
+          </div>
+        </div>
+
+        <div className="min-w-0">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">{t("draftRows")}</h2>
+              <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                <span className="numeric">{drafts.length}</span>
+                {processingCount > 0 ? (
+                  <span className="inline-flex items-center gap-1 text-primary">
+                    <Sparkles className="h-3 w-3" />
+                    {t("processingCount", { count: processingCount })}
+                  </span>
+                ) : null}
+                {exactCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={skipAllExact}
+                    className="rounded-md border border-border bg-card px-2 py-1 text-[9px] font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    {t("skipAllExact")}
+                  </button>
+                ) : null}
+              </p>
+            </div>
+            {processingCount > 0 ? (
+              <Badge variant="secondary" className="gap-1.5">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
+                {t("processingCount", { count: processingCount })}
+              </Badge>
+            ) : null}
+          </div>
+
+          {drafts.length === 0 ? (
+            <div className="surface flex flex-col items-center px-5 py-12 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-soft text-primary">
+                <Camera className="h-5 w-5" />
+              </span>
+              <p className="mt-4 text-sm font-medium">{t("emptyDrafts")}</p>
+              <p className="mt-1 max-w-sm text-[11px] leading-5 text-muted-foreground">
+                {t("emptyDraftsHint")}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {drafts.map((draft, index) => (
+                <BatchDraftRow
+                  key={draft.id}
+                  draft={draft}
+                  index={index}
+                  patient={patient}
+                  unit={unit}
+                  duplicate={duplicates.get(draft.id)}
+                  issue={validateDraft(draft, unit)}
+                  showIssue={attemptedSave}
+                  onUpdate={(patch) => updateDraft(draft.id, patch)}
+                  onRemove={() => removeDraft(draft.id)}
+                  onRetry={() => retryDraft(draft.id)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-border/75 bg-background/95 px-4 py-3 backdrop-blur-xl lg:hidden">
+        <div className="mx-auto flex max-w-3xl items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-medium text-foreground">
+              {t("draftRows")}: <span className="numeric">{drafts.length}</span>
+            </p>
+            <p className="text-[9px] text-muted-foreground">
+              {processingCount > 0
+                ? t("processingCount", { count: processingCount })
+                : `${t("savedCount", { count: saveRows.length })} · ${t("skippedCount", {
+                    count: drafts.length - saveRows.length,
+                  })}`}
+            </p>
+          </div>
+          <Button
+            onClick={saveAll}
+            disabled={saving || processingCount > 0 || saveRows.length === 0}
+            className="min-w-[140px]"
+          >
+            {saving ? <Spinner /> : <Save />}
+            {saving ? t("savingAll") : t("saveAll")}
+          </Button>
+        </div>
+      </div>
+
+      <ImageCropDialog
+        file={cropFile}
+        index={cropIndex}
+        total={cropQueue.length}
+        onConfirm={confirmCrop}
+        onCancel={() => {
+          setCropQueue([]);
+          setCropIndex(0);
+        }}
+      />
+
+      <Dialog
+        open={Boolean(summary)}
+        onOpenChange={(open) => {
+          if (!open) setSummary(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{t("summaryTitle")}</DialogTitle>
+            <DialogDescription>{t("summaryDesc")}</DialogDescription>
+          </DialogHeader>
+          {summary ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl border border-status-inRange/20 bg-status-inRangeSoft/55 p-4 text-center">
+                <p className="numeric text-2xl font-semibold text-status-inRange">{summary.saved}</p>
+                <p className="mt-1 text-[10px] text-muted-foreground">
+                  {t("savedCount", { count: summary.saved })}
+                </p>
+              </div>
+              <div className="rounded-xl border border-border bg-muted/35 p-4 text-center">
+                <p className="numeric text-2xl font-semibold text-muted-foreground">{summary.skipped}</p>
+                <p className="mt-1 text-[10px] text-muted-foreground">
+                  {t("skippedCount", { count: summary.skipped })}
+                </p>
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSummary(null)}>
+              {t("addMore")}
+            </Button>
+            <Button onClick={() => router.push(`/profile/${patient.id}`)}>
+              {t("goToProfile")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -1,0 +1,164 @@
+"use client";
+
+import { useState } from "react";
+import { useTranslations } from "next-intl";
+import { CalendarDays } from "lucide-react";
+import type { DateRange } from "@/types/domain";
+import { formatDate, toDateInputValue, type AppLocale } from "@/lib/dates";
+import { getPresetRange } from "@/lib/glucose";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+const PRESETS = [7, 14, 30, 90] as const;
+
+export function DateRangeControl({
+  value,
+  preset,
+  onChange,
+  locale,
+  compact = false,
+}: {
+  value: DateRange;
+  preset: number | "custom";
+  onChange: (range: DateRange, preset: number | "custom") => void;
+  locale: AppLocale;
+  compact?: boolean;
+}) {
+  const t = useTranslations("Profile");
+  const common = useTranslations("Common");
+  const [customOpen, setCustomOpen] = useState(false);
+  const [from, setFrom] = useState(toDateInputValue(value.from));
+  const [to, setTo] = useState(toDateInputValue(value.to));
+  const [error, setError] = useState(false);
+
+  function openCustom() {
+    setFrom(toDateInputValue(value.from));
+    setTo(toDateInputValue(value.to));
+    setError(false);
+    setCustomOpen(true);
+  }
+
+  function applyCustom() {
+    const fromDate = new Date(`${from}T00:00:00`);
+    const toDate = new Date(`${to}T23:59:59.999`);
+    if (
+      Number.isNaN(fromDate.getTime()) ||
+      Number.isNaN(toDate.getTime()) ||
+      fromDate.getTime() > toDate.getTime()
+    ) {
+      setError(true);
+      return;
+    }
+    onChange({ from: fromDate, to: toDate }, "custom");
+    setCustomOpen(false);
+  }
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="hidden shrink-0 items-center gap-1.5 text-[11px] font-medium text-muted-foreground sm:inline-flex">
+            <CalendarDays className="h-3.5 w-3.5" />
+            {t("dateRange")}
+          </span>
+          <div className="no-scrollbar flex w-full gap-1.5 overflow-x-auto sm:w-auto">
+            {PRESETS.map((days) => {
+              const active = preset === days;
+              return (
+                <button
+                  key={days}
+                  type="button"
+                  onClick={() => onChange(getPresetRange(days), days)}
+                  aria-pressed={active}
+                  className={cn(
+                    "h-11 shrink-0 rounded-lg border px-3 text-[12px] font-medium transition-colors sm:h-9",
+                    active
+                      ? "border-primary/20 bg-primary-soft text-primary"
+                      : "border-border/75 bg-card text-muted-foreground hover:border-primary/25 hover:text-foreground",
+                  )}
+                >
+                  {days === 7
+                    ? t("preset7")
+                    : days === 14
+                      ? t("preset14")
+                      : days === 30
+                        ? t("preset30")
+                        : t("preset90")}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={openCustom}
+              aria-pressed={preset === "custom"}
+              className={cn(
+                "flex h-11 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-colors sm:h-9",
+                preset === "custom"
+                  ? "border-primary/20 bg-primary-soft text-primary"
+                  : "border-border/75 bg-card text-muted-foreground hover:border-primary/25 hover:text-foreground",
+              )}
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              {t("custom")}
+            </button>
+          </div>
+        </div>
+        {!compact ? (
+          <p className="text-[10px] text-muted-foreground sm:text-end">
+            {formatDate(value.from, locale, { day: "numeric", month: "short", year: "numeric" })}
+            {" — "}
+            {formatDate(value.to, locale, { day: "numeric", month: "short", year: "numeric" })}
+          </p>
+        ) : null}
+      </div>
+
+      <Dialog open={customOpen} onOpenChange={setCustomOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{t("custom")}</DialogTitle>
+            <DialogDescription>{t("dateRange")}</DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="range-from">{t("from")}</Label>
+              <Input
+                id="range-from"
+                type="date"
+                value={from}
+                max={to}
+                onChange={(event) => setFrom(event.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="range-to">{t("to")}</Label>
+              <Input
+                id="range-to"
+                type="date"
+                value={to}
+                min={from}
+                onChange={(event) => setTo(event.target.value)}
+              />
+            </div>
+          </div>
+          {error ? <p className="text-[11px] text-destructive">{t("invalidRange")}</p> : null}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setCustomOpen(false)}>
+              {common("cancel")}
+            </Button>
+            <Button onClick={applyCustom}>{t("applyRange")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

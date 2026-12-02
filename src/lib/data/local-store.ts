@@ -1,0 +1,49 @@
+import type { LocalStoreSnapshot } from "@/types/domain";
+
+export const LOCAL_STORAGE_KEY = "sokra.local.v1";
+export const LOCAL_CHANGE_EVENT = "sokra-local-change";
+
+function emptySnapshot(): LocalStoreSnapshot {
+  return { version: 1, patients: [] };
+}
+
+export function getLocalSnapshot(): LocalStoreSnapshot {
+  if (typeof window === "undefined") return emptySnapshot();
+  const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+  if (!raw) return emptySnapshot();
+  try {
+    const parsed = JSON.parse(raw) as LocalStoreSnapshot;
+    if (parsed?.version !== 1 || !Array.isArray(parsed.patients)) {
+      throw new Error("Invalid local snapshot");
+    }
+    return parsed;
+  } catch (error) {
+    console.error("[sokra] Unable to parse local data", error);
+    throw new Error("local_data_corrupt");
+  }
+}
+
+export function setLocalSnapshot(snapshot: LocalStoreSnapshot) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(snapshot));
+  window.dispatchEvent(new Event(LOCAL_CHANGE_EVENT));
+}
+
+export function clearLocalData() {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(LOCAL_STORAGE_KEY);
+  window.dispatchEvent(new Event(LOCAL_CHANGE_EVENT));
+}
+
+export function getLocalDataCounts() {
+  try {
+    const snapshot = getLocalSnapshot();
+    return {
+      patients: snapshot.patients.length,
+      readings: snapshot.patients.reduce((sum, patient) => sum + patient.readings.length, 0),
+      snapshot,
+    };
+  } catch {
+    return { patients: 0, readings: 0, snapshot: emptySnapshot() };
+  }
+}

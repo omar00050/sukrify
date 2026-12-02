@@ -1,0 +1,247 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-Variable.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    --font-inter: "Inter";
+    --font-arabic: "IBM Plex Sans Arabic";
+    --background: 165 30% 98%;
+    --foreground: 174 35% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 174 35% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 174 35% 11%;
+    --primary: 175 77% 26%;
+    --primary-foreground: 0 0% 100%;
+    --primary-soft: 167 72% 94%;
+    --secondary: 170 22% 94%;
+    --secondary-foreground: 174 35% 18%;
+    --muted: 168 20% 95%;
+    --muted-foreground: 173 10% 43%;
+    --accent: 168 34% 92%;
+    --accent-foreground: 174 40% 17%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 170 18% 88%;
+    --input: 170 18% 86%;
+    --ring: 174 68% 32%;
+    --radius: 1rem;
+    --status-very-low: #b91c1c;
+    --status-low: #ea580c;
+    --status-in-range: #16a34a;
+    --status-high: #d97706;
+    --status-very-high: #dc2626;
+    --status-very-low-soft: #fee2e2;
+    --status-low-soft: #ffedd5;
+    --status-in-range-soft: #dcfce7;
+    --status-high-soft: #fef3c7;
+    --status-very-high-soft: #fee2e2;
+  }
+
+  .dark {
+    --background: 175 32% 5.5%;
+    --foreground: 165 25% 94%;
+    --card: 174 28% 8.5%;
+    --card-foreground: 165 25% 94%;
+    --popover: 174 28% 8.5%;
+    --popover-foreground: 165 25% 94%;
+    --primary: 172 66% 50%;
+    --primary-foreground: 174 50% 8%;
+    --primary-soft: 174 35% 14%;
+    --secondary: 174 20% 14%;
+    --secondary-foreground: 165 22% 90%;
+    --muted: 174 20% 13%;
+    --muted-foreground: 169 12% 62%;
+    --accent: 174 25% 16%;
+    --accent-foreground: 165 22% 92%;
+    --destructive: 0 62% 56%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 174 18% 18%;
+    --input: 174 18% 22%;
+    --ring: 172 66% 50%;
+    --status-very-low: #f87171;
+    --status-low: #fb923c;
+    --status-in-range: #4ade80;
+    --status-high: #fbbf24;
+    --status-very-high: #f87171;
+    --status-very-low-soft: #431414;
+    --status-low-soft: #431f0c;
+    --status-in-range-soft: #0c2c1a;
+    --status-high-soft: #3b2608;
+    --status-very-high-soft: #431414;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply min-h-dvh bg-background font-sans text-foreground antialiased;
+    background-image:
+      radial-gradient(1100px 520px at 90% -10%, hsl(var(--primary) / 0.055), transparent 62%),
+      radial-gradient(800px 460px at -5% 30%, hsl(var(--primary) / 0.035), transparent 65%);
+    background-attachment: fixed;
+  }
+
+  html[lang="ar"] body {
+    font-family: var(--font-arabic), system-ui, sans-serif;
+  }
+
+  html[lang="en"] body {
+    font-family: var(--font-inter), system-ui, sans-serif;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.22);
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  input[type="date"],
+  input[type="datetime-local"],
+  input[type="time"] {
+    color-scheme: light;
+  }
+
+  .dark input[type="date"],
+  .dark input[type="datetime-local"],
+  .dark input[type="time"] {
+    color-scheme: dark;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .surface {
+    @apply rounded-2xl border border-border/80 bg-card shadow-soft;
+  }
+
+  .hero-shell {
+    background:
+      radial-gradient(circle at 20% 15%, hsl(var(--primary) / 0.12), transparent 38%),
+      radial-gradient(circle at 78% 25%, hsl(var(--primary) / 0.09), transparent 35%),
+      linear-gradient(180deg, hsl(var(--primary) / 0.045), transparent 58%);
+  }
+
+  .medical-grid {
+    background-image:
+      linear-gradient(to right, hsl(var(--border) / 0.45) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(var(--border) / 0.4) 1px, transparent 1px);
+    background-size: 28px 28px;
+    mask-image: radial-gradient(ellipse at center, black 35%, transparent 75%);
+  }
+
+  .numeric {
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings: "tnum" 1, "lnum" 1;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .safe-bottom {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+
+  .text-pretty {
+    text-wrap: pretty;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+@layer utilities {
+  .recharts-surface:focus {
+    outline: none;
+  }
+
+  [data-sonner-toaster] {
+    font-family: inherit;
+  }
+
+  .rtl-flip {
+    transform: scaleX(1);
+  }
+
+  [dir="rtl"] .rtl-flip {
+    transform: scaleX(-1);
+  }
+}

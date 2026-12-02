@@ -1,0 +1,80 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String?
+  locale       String    @default("ar")
+  patients     Patient[]
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model Patient {
+  id            String        @id @default(cuid())
+  ownerId       String
+  owner         User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  fullName      String
+  displayName   String
+  birthYear     Int?
+  diabetesType  String?
+  preferredUnit String        @default("mg/dL")
+  isPublic      Boolean       @default(false)
+  insulinTypes  InsulinType[]
+  readings      Reading[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([ownerId])
+}
+
+model InsulinType {
+  id        String        @id @default(cuid())
+  patientId String
+  patient   Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  name      String
+  kind      String
+  doses     InsulinDose[]
+  createdAt DateTime      @default(now())
+
+  @@unique([patientId, name])
+  @@index([patientId])
+}
+
+model Reading {
+  id           String        @id @default(cuid())
+  patientId    String
+  patient      Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  value        Int
+  special      String?
+  measuredAt   DateTime
+  context      String?
+  note         String?
+  source       String        @default("manual")
+  insulinDoses InsulinDose[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([patientId, measuredAt])
+}
+
+model InsulinDose {
+  id            String      @id @default(cuid())
+  readingId     String
+  reading       Reading     @relation(fields: [readingId], references: [id], onDelete: Cascade)
+  insulinTypeId String
+  insulinType   InsulinType @relation(fields: [insulinTypeId], references: [id], onDelete: Cascade)
+  units         Float
+  createdAt     DateTime    @default(now())
+
+  @@index([readingId])
+  @@index([insulinTypeId])
+}

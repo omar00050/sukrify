@@ -1,0 +1,242 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { motion, useReducedMotion } from "framer-motion";
+import { Activity, MoreVertical, Pencil, Plus, Trash2 } from "lucide-react";
+import type { ReadingDTO } from "@/types/domain";
+import {
+  formatGlucose,
+  getReadingStatus,
+} from "@/lib/glucose";
+import {
+  dayKey,
+  formatNumber,
+  formatTime,
+  relativeDayLabel,
+  type AppLocale,
+} from "@/lib/dates";
+import { STATUS_UI, StatusDot } from "@/components/glucose/status-ui";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+
+interface Group {
+  key: string;
+  date: string;
+  readings: ReadingDTO[];
+}
+
+export function ReadingsList({
+  readings,
+  unit,
+  locale,
+  canManage,
+  onEdit,
+  onDelete,
+  onAdd,
+}: {
+  readings: ReadingDTO[];
+  unit: "mg/dL" | "mmol/L";
+  locale: AppLocale;
+  canManage: boolean;
+  onEdit: (reading: ReadingDTO) => void;
+  onDelete: (reading: ReadingDTO) => void;
+  onAdd: () => void;
+}) {
+  const t = useTranslations("Profile");
+  const tCommon = useTranslations("Common");
+  const tContext = useTranslations("Context");
+  const reduceMotion = useReducedMotion();
+
+  const groups: Group[] = [];
+  for (const reading of readings) {
+    const key = dayKey(reading.measuredAt);
+    const existing = groups.find((group) => group.key === key);
+    if (existing) existing.readings.push(reading);
+    else groups.push({ key, date: reading.measuredAt, readings: [reading] });
+  }
+
+  return (
+    <section aria-labelledby="readings-title">
+      <div className="mb-3 flex items-center justify-between">
+        <div>
+          <h2 id="readings-title" className="text-sm font-semibold">
+            {t("readings")}
+          </h2>
+          <p className="mt-0.5 text-[10px] text-muted-foreground">
+            {t("readingsCount", { count: readings.length })}
+          </p>
+        </div>
+        {canManage ? (
+          <Button size="sm" variant="outline" onClick={onAdd}>
+            <Plus />
+            {t("addReading")}
+          </Button>
+        ) : null}
+      </div>
+
+      {readings.length === 0 ? (
+        <div className="surface flex flex-col items-center px-5 py-10 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-soft text-primary">
+            <Activity className="h-5 w-5" />
+          </span>
+          <p className="mt-4 text-sm font-medium">{t("noReadings")}</p>
+          {canManage ? (
+            <Button size="sm" className="mt-4" onClick={onAdd}>
+              <Plus />
+              {t("addReading")}
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {groups.map((group, groupIndex) => (
+            <motion.div
+              key={group.key}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: reduceMotion ? 0 : 0.35,
+                delay: reduceMotion ? 0 : Math.min(groupIndex * 0.04, 0.2),
+              }}
+              className="overflow-hidden rounded-2xl border border-border/75 bg-card shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-4 py-2.5">
+                <p className="text-[11px] font-medium text-foreground">
+                  {relativeDayLabel(group.date, locale, {
+                    today: tCommon("today"),
+                    yesterday: tCommon("yesterday"),
+                  })}
+                </p>
+                <span className="numeric text-[10px] text-muted-foreground">
+                  {t("readingsCount", { count: group.readings.length })}
+                </span>
+              </div>
+              <div className="divide-y divide-border/55">
+                {group.readings.map((reading, readingIndex) => {
+                  const status = getReadingStatus(reading);
+                  const ui = STATUS_UI[status];
+                  const content = (
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <StatusDot status={status} className="mt-2.5 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                          <span className={cn("numeric text-[1.05rem] font-semibold", ui.text)}>
+                            {formatGlucose(reading.value, unit, locale, reading.special)}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">{unit}</span>
+                          <span className="text-[10px] text-muted-foreground">
+                            {formatTime(reading.measuredAt, locale)}
+                          </span>
+                          {reading.context ? (
+                            <Badge variant="secondary" className="px-2 py-0.5 text-[9px]">
+                              {tContext(reading.context)}
+                            </Badge>
+                          ) : null}
+                          {reading.special ? (
+                            <span className={cn("text-[9px] font-medium", ui.text)}>
+                              {reading.special === "HI" ? t("specialHi") : t("specialLo")}
+                            </span>
+                          ) : null}
+                        </div>
+                        {reading.insulinDoses.length > 0 ? (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {reading.insulinDoses.map((dose) => (
+                              <span
+                                key={dose.id}
+                                className="rounded border border-border/60 bg-muted/35 px-1.5 py-0.5 text-[9px] text-muted-foreground"
+                              >
+                                {dose.insulinType.name}{" "}
+                                <span className="numeric">
+                                  {formatNumber(dose.units, locale, {
+                                    maximumFractionDigits: 1,
+                                  })}{" "}
+                                  U
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        {reading.note ? (
+                          <p className="mt-1.5 line-clamp-2 text-[11px] leading-5 text-muted-foreground">
+                            {reading.note}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+
+                  return (
+                    <motion.div
+                      key={reading.id}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{
+                        duration: reduceMotion ? 0 : 0.25,
+                        delay: reduceMotion ? 0 : Math.min(readingIndex * 0.02, 0.15),
+                      }}
+                      className="flex items-start gap-1.5 px-4 py-3"
+                    >
+                      {canManage ? (
+                        <button
+                          type="button"
+                          onClick={() => onEdit(reading)}
+                          aria-label={`${t("editReading")}: ${formatGlucose(
+                            reading.value,
+                            unit,
+                            locale,
+                            reading.special,
+                          )} ${unit}`}
+                          className="min-w-0 flex-1 rounded-lg text-start transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {content}
+                        </button>
+                      ) : (
+                        content
+                      )}
+                      {canManage ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-10 w-10 shrink-0 text-muted-foreground"
+                              aria-label={tCommon("actions")}
+                            >
+                              <MoreVertical />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => onEdit(reading)}>
+                              <Pencil />
+                              {t("editReading")}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() => onDelete(reading)}
+                              className="text-destructive focus:text-destructive"
+                            >
+                              <Trash2 />
+                              {t("deleteReading")}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ) : null}
+                    </motion.div>
+                  );
+                })}
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
