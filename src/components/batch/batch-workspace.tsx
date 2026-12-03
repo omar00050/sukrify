@@ -300,9 +300,6 @@ export function BatchWorkspace({
           });
           if (mountedRef.current) {
             applyAiResponse(job.id, response);
-            if (response.adminNotice) {
-              toast.warning(response.adminNotice, { duration: 12_000 });
-            }
             if (response.adminTrace && response.adminTrace.length > 0) {
               toast.info(formatAiTrace(response.adminTrace), { duration: 12_000 });
             }
@@ -463,10 +460,17 @@ export function BatchWorkspace({
         let serverReading: Awaited<ReturnType<typeof requestServerDecode>>["reading"] = null;
         if (deviceNeeds) {
           const crop = job.ocrBlob ?? job.blob;
+          const serverStarted = performance.now();
           const cropResult = await requestServerDecode({
             blob: crop,
             mode: "crop",
             dateFormat: patient.dateFormat,
+          });
+          recordOcrDiagnostic({
+            stage: "server",
+            message: "crop decode",
+            ms: Math.round(performance.now() - serverStarted),
+            meta: { found: Boolean(cropResult.reading) },
           });
           serverReading = cropResult.reading;
           const deviceFailedCompletely =
@@ -477,10 +481,17 @@ export function BatchWorkspace({
             job.fullBlob &&
             (!serverReading || (serverReading.value == null && !serverReading.special))
           ) {
+            const fullStarted = performance.now();
             const fullResult = await requestServerDecode({
               blob: job.fullBlob,
               mode: "full",
               dateFormat: patient.dateFormat,
+            });
+            recordOcrDiagnostic({
+              stage: "server",
+              message: "full decode",
+              ms: Math.round(performance.now() - fullStarted),
+              meta: { found: Boolean(fullResult.reading) },
             });
             if (fullResult.reading && fullResult.reading.value != null) {
               serverReading = fullResult.reading;

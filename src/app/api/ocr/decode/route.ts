@@ -47,12 +47,12 @@ export async function POST(request: Request) {
     const ip = getClientIp(request.headers);
     const session = await auth();
     if (session?.user?.id) {
-      const userLimit = rateLimit(`ocr-server-user:${session.user.id}`, 60, 60_000);
+      const userLimit = rateLimit(`ocr-server-user:${session.user.id}`, 300, 60_000);
       if (!userLimit.success) {
         throw new ApiError(429, "rate_limited", userLimit.retryAfterSeconds);
       }
     }
-    const ipLimit = rateLimit(`ocr-server-ip:${ip}`, 120, 60_000);
+    const ipLimit = rateLimit(`ocr-server-ip:${ip}`, 600, 60_000);
     if (!ipLimit.success) {
       throw new ApiError(429, "rate_limited", ipLimit.retryAfterSeconds);
     }

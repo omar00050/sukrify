@@ -19,6 +19,12 @@ import { computeObjectFitRect, expandQuad, quadBounds, type Quad } from "@/lib/o
 import { LcdWorkerClient } from "@/lib/ocr/lcd-detector";
 import { decodeSevenSegmentFrame } from "@/lib/ocr/seven-segment-reader";
 import { requestServerDecode } from "@/lib/ocr/server-decode";
+import {
+  DECODE_MIN_INTERVAL_MS,
+  LIVE_TICK_MS,
+  TOP_ROW_MIN_INTERVAL_MS,
+  nextDecodeInterval,
+} from "@/lib/ocr/live/pacing";
 import { parseMeterTime } from "@/lib/ocr/meter-parser";
 import { LiveReader, type LiveSnapshot } from "@/lib/ocr/live/reader";
 import type { GrayFrame } from "@/lib/ocr/live/fusion";
@@ -172,6 +178,7 @@ export function MeterCamera({
   >(async () => false);
   const readerRef = useRef<LiveReader>(new LiveReader());
   const decodeLatencyRef = useRef(0);
+  const decodeIntervalRef = useRef(DECODE_MIN_INTERVAL_MS);
   const liveLogRef = useRef({ value: false, date: false });
   const lastAutoSignatureRef = useRef<string | null>(null);
 
@@ -188,7 +195,7 @@ export function MeterCamera({
   const audioContextRef = useRef<AudioContext | null>(null);
   const manualOverrideRef = useRef(false);
   const detectedQuadRef = useRef<Quad | null>(null);
-  const resolutionReducedRef = useRef(false);
+  const resolutionStageRef = useRef(0);
 
   const [status, setStatus] = useState<CameraStatus>("starting");
   const [errorKind, setErrorKind] = useState<"permission" | "generic">("generic");
@@ -321,7 +328,7 @@ export function MeterCamera({
     setManualQuad(null);
     setDetectedQuad(null);
     detectedQuadRef.current = null;
-    resolutionReducedRef.current = false;
+    resolutionStageRef.current = 0;
     resetLiveReader();
     stopStream();
 
@@ -632,6 +639,8 @@ export function MeterCamera({
     let decoding = false;
     let failed = false;
     let lastDecode = 0;
+    let lastTopRowAt = 0;
+    let lastFps = -1;
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) return;
@@ -701,19 +710,34 @@ export function MeterCamera({
           gray.height,
           { dateFormat, topRowOnly: kind === "top-row" },
         );
-        decodeLatencyRef.current = performance.now() - started;
+        const latency = performance.now() - started;
+        decodeLatencyRef.current = latency;
+        decodeIntervalRef.current = nextDecodeInterval(decodeIntervalRef.current, latency);
         const video = videoRef.current;
         if (
-          !resolutionReducedRef.current &&
+          resolutionStageRef.current < 1 &&
           video &&
           video.videoWidth > 2200 &&
-          decodeLatencyRef.current > 220
+          latency > 220
         ) {
-          resolutionReducedRef.current = true;
+          resolutionStageRef.current = 1;
           void videoTrack()
             ?.applyConstraints({
               width: { ideal: 1920 },
               height: { ideal: 1080 },
+            })
+            .catch(() => undefined);
+        } else if (
+          resolutionStageRef.current === 1 &&
+          video &&
+          video.videoWidth > 1400 &&
+          latency > 420
+        ) {
+          resolutionStageRef.current = 2;
+          void videoTrack()
+            ?.applyConstraints({
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
             })
             .catch(() => undefined);
         }
@@ -737,26 +761,32 @@ export function MeterCamera({
 
     async function maybeServerAssist(now: number) {
       if (cancelled || manualOverrideRef.current) return;
-      if (now - lastServerAt < 550) return;
+      if (now - lastServerAt < 333) return;
       const snapshot = reader.snapshot();
       if (snapshot.phase === "done" || snapshot.value.locked) return;
       const quad = detectedQuadRef.current;
       const video = videoRef.current;
-      if (!quad || !video || !canvas.width || !canvas.height) return;
+      if (!quad || !video || !video.videoWidth || !video.videoHeight) return;
       const bounds = quadBounds(expandQuad(quad));
-      const sx = Math.max(0, Math.floor(bounds.x * canvas.width));
-      const sy = Math.max(0, Math.floor(bounds.y * canvas.height));
-      const sw = Math.min(canvas.width - sx, Math.max(8, Math.round(bounds.width * canvas.width)));
-      const sh = Math.min(canvas.height - sy, Math.max(8, Math.round(bounds.height * canvas.height)));
+      const sx = Math.max(0, Math.floor(bounds.x * video.videoWidth));
+      const sy = Math.max(0, Math.floor(bounds.y * video.videoHeight));
+      const sw = Math.min(
+        video.videoWidth - sx,
+        Math.max(8, Math.round(bounds.width * video.videoWidth)),
+      );
+      const sh = Math.min(
+        video.videoHeight - sy,
+        Math.max(8, Math.round(bounds.height * video.videoHeight)),
+      );
       if (sw <= 0 || sh <= 0) return;
-      const scale = Math.min(1, 560 / Math.max(sw, sh));
+      const scale = Math.min(1, 640 / Math.max(sw, sh));
       assistCanvas.width = Math.max(1, Math.round(sw * scale));
       assistCanvas.height = Math.max(1, Math.round(sh * scale));
       const assistContext = assistCanvas.getContext("2d", { alpha: false });
       if (!assistContext) return;
       assistContext.imageSmoothingEnabled = true;
       assistContext.imageSmoothingQuality = "high";
-      assistContext.drawImage(canvas, sx, sy, sw, sh, 0, 0, assistCanvas.width, assistCanvas.height);
+      assistContext.drawImage(video, sx, sy, sw, sh, 0, 0, assistCanvas.width, assistCanvas.height);
       const blob = await new Promise<Blob | null>((resolve) =>
         assistCanvas.toBlob(resolve, "image/jpeg", 0.8),
       );
@@ -781,7 +811,7 @@ export function MeterCamera({
         {
           valueRaw:
             reading.special ?? (reading.value != null ? String(reading.value) : null),
-          dateRaw: reading.date ? reading.date.replace(/D/g, "") : null,
+          dateRaw: reading.date ? reading.date.replace(/\D/g, "") : null,
           timeRaw,
           meridiem: reading.ampm,
           valueConfidence: reading.valueConfidence,
@@ -798,7 +828,7 @@ export function MeterCamera({
       if (cancelled) return;
       const video = videoRef.current;
       if (!video || !video.videoWidth || detecting) {
-        timeout = window.setTimeout(tick, 80);
+        timeout = window.setTimeout(tick, LIVE_TICK_MS);
         return;
       }
       const scale = Math.min(1, 640 / video.videoWidth);
@@ -811,10 +841,9 @@ export function MeterCamera({
       context!.drawImage(video, 0, 0, width, height);
       const image = context!.getImageData(0, 0, width, height);
       const now = performance.now();
-      const decodeInterval = Math.max(180, decodeLatencyRef.current * 1.4);
       const wantDecode =
         !decoding &&
-        now - lastDecode >= decodeInterval &&
+        now - lastDecode >= decodeIntervalRef.current &&
         reader.snapshot().phase !== "done";
       if (!detectorRef.current) {
         detectorRef.current = new LcdWorkerClient();
@@ -825,7 +854,11 @@ export function MeterCamera({
         const result = await detectorRef.current.detectFrame(image, wantDecode);
         if (cancelled || manualOverrideRef.current) return;
         setDetectorLoading(false);
-        setDetectorFps(result.fps);
+        const roundedFps = Math.round(result.fps);
+        if (roundedFps !== lastFps) {
+          lastFps = roundedFps;
+          setDetectorFps(roundedFps);
+        }
         if (result.corners) {
           detectedQuadRef.current = result.corners;
           setDetectedQuad(result.corners);
@@ -861,7 +894,12 @@ export function MeterCamera({
               } else {
                 void decodeFrame(gray, result.quality.sharpness, "full", false);
               }
-            } else if (snapshot.phase === "datetime" && reader.wantsTopRow(now)) {
+            } else if (
+              snapshot.phase === "datetime" &&
+              reader.wantsTopRow(now) &&
+              now - lastTopRowAt >= TOP_ROW_MIN_INTERVAL_MS
+            ) {
+              lastTopRowAt = now;
               const top = reader.buildTopRow(gray);
               if (top) void decodeFrame(top, result.quality.sharpness, "top-row", false);
             }
@@ -885,7 +923,7 @@ export function MeterCamera({
       } finally {
         detecting = false;
         if (!cancelled && !failed) {
-          timeout = window.setTimeout(tick, 80);
+          timeout = window.setTimeout(tick, LIVE_TICK_MS);
         }
       }
     }

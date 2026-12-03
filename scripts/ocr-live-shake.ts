@@ -7,6 +7,7 @@ import { parseMeterTime } from "@/lib/ocr/meter-parser";
 import { measureWarpQuality, type FrameQualityMetrics } from "@/lib/ocr/live/quality";
 import { LiveReader } from "@/lib/ocr/live/reader";
 import type { GrayFrame } from "@/lib/ocr/live/fusion";
+import { DECODE_MIN_INTERVAL_MS, LIVE_TICK_MS, nextDecodeInterval } from "@/lib/ocr/live/pacing";
 
 const ROOT = process.cwd();
 const FIXTURE_DIR = path.join(ROOT, "tests/fixtures/meter");
@@ -388,6 +389,106 @@ function runNew(frames: Frame[], label: Label): PipelineResult {
   });
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function runPacedValueLock(
+  frames: Frame[],
+  policy: "old" | "new",
+): Promise<{ ms: number | null; decodes: number; elapsed: number }> {
+  const reader = new LiveReader();
+  reader.reset(0);
+  const startedAt = performance.now();
+  const tickMs = policy === "old" ? 80 : LIVE_TICK_MS;
+  let interval = policy === "old" ? 180 : DECODE_MIN_INTERVAL_MS;
+  let lastDecodeAt = 0;
+  let decodes = 0;
+  let valueLockedAt: number | null = null;
+  let started = false;
+  const run = async () => {
+    started = true;
+    const budgetMs = 3000;
+    for (let index = 0; index < frames.length * 8; index += 1) {
+      const frame = frames[index % frames.length]!;
+      if (performance.now() - startedAt >= budgetMs) break;
+      const tickStarted = performance.now();
+      const now = performance.now() - startedAt;
+      const gate = reader.observeQuality(frame.quality);
+      if (gate.accept) {
+        const due = now - lastDecodeAt >= interval;
+        if (due) {
+          const decodeStarted = performance.now();
+          const result = decodeSevenSegment(frame.gray, { dateFormat: "MD" });
+          decodes += 1;
+          const afterDecode = performance.now() - startedAt;
+          reader.addAcceptedWarp(frame.gray, frame.quality.sharpness, afterDecode);
+          reader.addDecoded({
+            result,
+            sharpness: frame.quality.sharpness,
+            now: afterDecode,
+            kind: "full",
+          });
+          const latency = performance.now() - decodeStarted;
+          interval =
+            policy === "new"
+              ? nextDecodeInterval(interval, latency)
+              : Math.max(180, latency * 1.4);
+          lastDecodeAt = afterDecode;
+          if (reader.wantsFusion(afterDecode)) {
+            const fused = reader.takeFusedFrame(afterDecode);
+            if (fused) {
+              const fusedStarted = performance.now();
+              const fusedResult = decodeSevenSegment(fused.frame, { dateFormat: "MD" });
+              reader.addDecoded({
+                result: fusedResult,
+                sharpness: fused.sharpness,
+                now: performance.now() - startedAt,
+                kind: "full",
+                fused: true,
+              });
+              lastDecodeAt = performance.now() - startedAt;
+            }
+          }
+          const snapshot = reader.snapshot();
+          if (snapshot.value.locked) {
+            valueLockedAt = snapshot.valueLockedInMs;
+            break;
+          }
+        }
+      }
+      const wait = tickStarted + tickMs - performance.now();
+      if (wait > 0) await sleep(wait);
+    }
+  };
+  return run().then(() => ({
+    ms: valueLockedAt,
+    decodes,
+    elapsed: Math.round(performance.now() - startedAt),
+  }));
+}
+
+async function runPacedBenchmark(entries: Array<{ label: Label; frames: Frame[] }>) {
+  const rows: Array<{ old: { ms: number | null; decodes: number }; next: { ms: number | null; decodes: number } }> = [];
+  for (const entry of entries) {
+    const oldResult = await runPacedValueLock(entry.frames, "old");
+    const newResult = await runPacedValueLock(entry.frames, "new");
+    rows.push({ old: oldResult, next: newResult });
+  }
+  const summarizePaced = (side: "old" | "next") => {
+    const times = rows.map((row) => row[side].ms).filter((value): value is number => value != null);
+    const avg = times.length ? Math.round(times.reduce((sum, value) => sum + value, 0) / times.length) : 0;
+    const max = times.length ? Math.max(...times) : 0;
+    const decodes = rows.map((row) => row[side].decodes);
+    const avgDecodes = decodes.length ? Math.round(decodes.reduce((sum, value) => sum + value, 0) / decodes.length) : 0;
+    return `${times.length}/${rows.length} locked, avg ${avg} ms, max ${max} ms, decodes ${avgDecodes}`;
+  };
+  console.log("");
+  console.log("VALUE FIRST LOCK (camera-paced wall clock, real decode costs)");
+  console.log(`  before (80 ms tick, >=180 ms interval): ${summarizePaced("old")}`);
+  console.log(`  after  (40 ms tick, >=96 ms adaptive):  ${summarizePaced("next")}`);
+}
+
 function summarize(results: Array<{ label: Label; result: PipelineResult }>, field: keyof PipelineResult) {
   const applicable = results;
   const correct = applicable.filter((entry) => entry.result[field].correct).length;
@@ -411,10 +512,10 @@ async function main() {
     .filter((label): label is Label => Boolean(label));
   if (labels.length === 0) throw new Error("No labeled fixtures found");
 
-  const entries: Array<{ label: Label; baseline: PipelineResult; next: PipelineResult }> = [];
+  const entries: Array<{ label: Label; baseline: PipelineResult; next: PipelineResult }> = [];  const framesByLabel: Frame[][] = [];
   for (const [index, label] of labels.entries()) {
     const base = await loadGray(label.file);
-    const frames = makeFrames(base, SEED + index * 17);
+    const frames = makeFrames(base, SEED + index * 17);    framesByLabel.push(frames);
     const baseline = runBaseline(frames, label);
     const next = runNew(frames, label);
     entries.push({ label, baseline, next });
@@ -444,6 +545,9 @@ async function main() {
   ).length;
   console.log(
     `  full  before ${baselineFullyCorrect}/${entries.length}    after ${nextFullyCorrect}/${entries.length}`,
+  );
+  await runPacedBenchmark(
+    labels.map((label, index) => ({ label, frames: framesByLabel[index]! })),
   );
 }
 

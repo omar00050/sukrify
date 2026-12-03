@@ -141,7 +141,6 @@ export async function POST(request: Request) {
         agreement: result.agreement,
         paidAvailable,
         paidStatus: paid,
-        adminNotice: user.isAdmin ? result.notice : undefined,
         adminTrace: user.isAdmin ? result.trace : undefined,
       });
     }

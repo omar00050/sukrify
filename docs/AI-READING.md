@@ -42,10 +42,13 @@ sequenceDiagram
 - Image: only the LCD crop (with an 8% margin) is sent, downscaled client-side to at most 800px JPEG at quality 0.82. The original frame is used only when cropping was not possible. Full-resolution photos never leave the device.
 - Chain order: `src/lib/ocr/ai/model-ranking.json` defines the preferred provider order. OpenRouter free vision models and Gemini are grouped by provider.
 - **Hedging:** the first available provider starts immediately. If no valid reading arrives within **3.5s**, the next provider starts in parallel. The first validated answer wins and the other request is cancelled. The total budget is **15s**.
-- When OpenRouter is skipped (no key, blocked policy, daily limit, cooldown), Gemini starts immediately. Gemini tries `GEMINI_API_KEY`, `_1`, and `_2` in order.
+- When OpenRouter is skipped (no key, blocked policy, daily limit, cooldown), Gemini starts immediately with no OpenRouter request at all. A detected daily limit is persisted in `ProviderKeyState` until the reset time from `X-RateLimit-Reset` (next UTC midnight), so the skip survives restarts and is re-checked in the admin health page. Gemini tries `GEMINI_API_KEY`, `_1`, and `_2` in order.
+- User-facing provider notices were removed: limits and outages appear only in the admin trace and the admin health check.
 - **Admin trace:** the OCR response includes a per-attempt trace (provider, model, key index, attempted/skipped/cancelled, HTTP status, reason, latency) only for admins. Regular users see only generic messages and never provider/model names.
 
 ### Live confidence
+
+The live loop processes frames on a 40 ms tick (tracking every frame) and decodes as fast as the device allows, from up to ~10 decodes/s down to 1/s. The decode interval adapts to the measured decode latency (`nextDecodeInterval`, floor 96 ms, ceiling 1.2 s) and the camera drops 4K→1080p→720p when decode stays slow. Top-row date/time decodes are throttled to at most one per 300 ms. The server decoder assist sends at most 3 frames/s, cancels the previous request, and stops as soon as the value locks.
 
 The live camera now votes per digit, weighted by frame sharpness and decoder confidence, after skipping blurry/moving/glare frames. The main value is locked first; date and time are then read from an upscaled top-row crop. Each field keeps its own confidence and is left empty until it is stable. The hedged AI step returns the first validated reading, and the date sanity check below still applies.
 

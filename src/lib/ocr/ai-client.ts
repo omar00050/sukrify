@@ -17,7 +17,6 @@ export interface AiResponse {
   agreement?: "high" | "check" | "single" | null;
   paidAvailable: boolean;
   paidStatus: "available" | "disabled" | "limit";
-  adminNotice?: string;
   adminTrace?: AiTraceEntry[];
   error?: string;
 }

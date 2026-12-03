@@ -1,4 +1,9 @@
-import { getFreeVisionModels, getRankingSourceOrder, tryOpenRouter } from "@/lib/ocr/ai/openrouter";
+import {
+  getFreeVisionModels,
+  getRankingSourceOrder,
+  isOpenRouterDailyBlocked,
+  tryOpenRouter,
+} from "@/lib/ocr/ai/openrouter";
 import { GEMINI_MODELS, tryGemini } from "@/lib/ocr/ai/gemini";
 import type {
   AiAgreement,
@@ -203,6 +208,9 @@ export async function collectFreeReading({
     if (!openRouterKey) {
       return { provider: "openrouter", reading: null, error: "unavailable", skipped: "no_key" };
     }
+    if (await isOpenRouterDailyBlocked()) {
+      return { provider: "openrouter", reading: null, error: "unavailable", skipped: "daily_limit" };
+    }
     const startCount = attempts.length;
     const sources: string[] = [];
     const seen = new Set<string>();
@@ -248,6 +256,9 @@ export async function collectFreeReading({
         onAttempt: log,
         signal,
       });
+      if (result.error === "daily_limit") {
+        return { provider: "openrouter", reading: null, error: "daily_limit", skipped: "daily_limit" };
+      }
       if (result.notice) {
         groupNotice = result.notice;
         break;

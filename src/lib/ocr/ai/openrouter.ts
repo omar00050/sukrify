@@ -2,7 +2,11 @@ import ranking from "@/lib/ocr/ai/model-ranking.json";
 import { buildOcrPrompt } from "@/lib/ocr/ai/prompt";
 import { validateAiAnswer } from "@/lib/ocr/ai/validate";
 import type { AiAttempt, AiFailureReason, AiProviderResult } from "@/lib/ocr/ai/types";
-import { resetAtFromResponse } from "@/lib/ocr/ai/provider-key-state";
+import {
+  isKeyCooling,
+  markKeyLimited,
+  resetAtFromResponse,
+} from "@/lib/ocr/ai/provider-key-state";
 
 const MODELS_URL = "https://openrouter.ai/api/v1/models";
 const CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -30,7 +34,15 @@ let cache: ModelCache | null = null;
 const cooldowns = new Map<string, number>();
 let blockedUntil = 0;
 let blockedNotice = "";
-let dailyNoticeShownUntil = 0;
+
+// Persistent daily-limit check: module memory resets on every restart/HMR re-evaluation,
+// so the DB-backed ProviderKeyState is consulted before any network request.
+export async function isOpenRouterDailyBlocked(now = Date.now()): Promise<boolean> {
+  if (blockedUntil > now) return true;
+  const cooling = await isKeyCooling("openrouter", "", 0, now);
+  if (cooling) blockedUntil = Math.max(blockedUntil, now + 30_000);
+  return cooling;
+}
 
 function isZeroPrice(value: string | number | undefined): boolean {
   if (value == null) return false;
@@ -150,8 +162,8 @@ export async function tryOpenRouter({
 }): Promise<AiProviderResult> {
   const attempts: AiAttempt[] = [];
   const now = Date.now();
-  if (blockedUntil > now) {
-    return { reading: null, error: "unavailable", attempts, notice: blockedNotice };
+  if (await isOpenRouterDailyBlocked(now)) {
+    return { reading: null, error: "unavailable", attempts };
   }
   const report = async (attempt: AiAttempt) => {
     attempts.push(attempt);
@@ -228,13 +240,17 @@ export async function tryOpenRouter({
               headers: response.headers,
               body,
               dailyLimit: true,
-            }).getTime();
-            blockedUntil = resetAt;
+            });
+            blockedUntil = resetAt.getTime();
             blockedNotice = "";
-            if (Date.now() >= dailyNoticeShownUntil) {
-              dailyNoticeShownUntil = resetAt;
-              notice = classified.notice;
-            }
+            // The notice is never surfaced to users; it lives in the admin trace/health only.
+            await markKeyLimited({
+              provider: "openrouter",
+              model: "",
+              keyIndex: 0,
+              reason: "daily_limit",
+              resetAt,
+            });
           } else {
             blockedUntil = Date.now() + (classified.cooldownMs ?? COOLDOWN_BLOCK_MS);
             blockedNotice = classified.notice ?? "";
@@ -304,7 +320,6 @@ export function resetOpenRouterState() {
   cooldowns.clear();
   blockedUntil = 0;
   blockedNotice = "";
-  dailyNoticeShownUntil = 0;
 }
 
 export function resetOpenRouterCooldowns() {

@@ -1,6 +1,6 @@
 {
   "name": "sukrify",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "private": true,
   "description": "Sukrify — private blood glucose tracking for people with diabetes.",
   "scripts": {

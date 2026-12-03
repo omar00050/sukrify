@@ -15,8 +15,29 @@ export interface ServerDecodeResponse {
 
 const MAX_CROP_SIDE = 900;
 const MAX_FULL_SIDE = 1280;
+// The decode route accepts <= 400 KB decoded images; stay safely below it.
+const MAX_DIRECT_BYTES = 380 * 1024;
+
+function blobToDataUrl(blob: Blob): Promise<string | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      resolve(
+        typeof reader.result === "string" && reader.result.startsWith("data:image/jpeg;base64,")
+          ? reader.result
+          : null,
+      );
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+}
 
 async function prepareImage(blob: Blob, maxSide: number): Promise<string> {
+  // Pipeline blobs are already JPEG; avoid a full decode + canvas re-encode when it fits.
+  if (blob.type === "image/jpeg" && blob.size <= MAX_DIRECT_BYTES) {
+    const direct = await blobToDataUrl(blob);
+    if (direct) return direct;
+  }
   let bitmap: ImageBitmap | null = null;
   try {
     bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
