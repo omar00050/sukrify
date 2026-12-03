@@ -23,6 +23,7 @@ model User {
   addedReadings     Reading[]
   activityLogs      ActivityLog[]
   pushSubscriptions PushSubscription[]
+  aiUsage           AiUsage[]
   notifyContributorActivity Boolean @default(true)
   notifyReadingDecisions    Boolean @default(true)
   createdAt         DateTime  @default(now())
@@ -167,4 +168,24 @@ model Visit {
   @@index([ipHash])
   @@index([sessionId])
   @@index([utmCampaign])
+}
+
+model AiUsage {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date      String
+  imageHash String
+  provider  String
+  model     String   @default("")
+  count     Int      @default(1)
+  success   Int      @default(0)
+  latencyMs Int      @default(0)
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, date])
+  @@index([date])
+  @@index([userId, imageHash, provider])
+  @@index([provider, date])
 }

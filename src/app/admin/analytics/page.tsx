@@ -8,12 +8,15 @@ import {
   Globe2,
   MonitorSmartphone,
   MousePointerClick,
+  Sparkles,
   UserPlus,
   Users,
 } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isAdminEmail } from "@/lib/admin";
+import { getEnv } from "@/lib/env";
+import { getAiUsageStats } from "@/lib/ocr/ai/usage";
 import { AnalyticsTrendChart, type AnalyticsPoint } from "@/components/admin/analytics-trend-chart";
 import type { AppLocale } from "@/lib/dates";
 
@@ -162,7 +165,7 @@ export default async function AdminAnalyticsPage({
   }
   const toEnd = new Date(to.getTime() + DAY_MS - 1);
 
-  const [visits, signupUsers] = await Promise.all([
+  const [visits, signupUsers, aiStats] = await Promise.all([
     prisma.visit.findMany({
       where: { createdAt: { gte: from, lte: toEnd } },
       select: {
@@ -180,6 +183,11 @@ export default async function AdminAnalyticsPage({
     prisma.user.findMany({
       where: { createdAt: { gte: from, lte: toEnd } },
       select: { signupUtmCampaign: true, signupUtmSource: true },
+    }),
+    getAiUsageStats({
+      from,
+      to,
+      openCodeDailyLimit: getEnv().OCR_OPENCODE_DAILY_LIMIT,
     }),
   ]);
 
@@ -226,6 +234,15 @@ export default async function AdminAnalyticsPage({
     typeof Intl.DisplayNames === "function"
       ? new Intl.DisplayNames([locale === "ar" ? "ar" : "en"], { type: "region" })
       : null;
+
+  const aiRequests = aiStats.providers.reduce((sum, provider) => sum + provider.requests, 0);
+  const aiSuccesses = aiStats.providers.reduce((sum, provider) => sum + provider.successes, 0);
+  const aiSuccessRate = aiRequests > 0 ? Math.round((aiSuccesses / aiRequests) * 100) : 0;
+  const onDeviceRate =
+    aiStats.onDevice.total > 0
+      ? Math.round((aiStats.onDevice.ok / aiStats.onDevice.total) * 100)
+      : 0;
+  const openCodeTotal = aiStats.openCodeDaily.reduce((sum, entry) => sum + entry.count, 0);
 
   const trend: AnalyticsPoint[] = [...daily.entries()].map(([key, value]) => ({
     date: key,
@@ -329,6 +346,126 @@ export default async function AdminAnalyticsPage({
           icon={<UserPlus className="h-4 w-4" aria-hidden="true" />}
         />
       </div>
+
+      <section className="mt-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-5">
+        <div className="flex items-center gap-2">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold">{t("aiTitle")}</h2>
+            <p className="text-[10px] text-muted-foreground">{t("aiNote")}</p>
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <StatCard
+            label={`${t("aiOnDevice")} (${numberFormat.format(aiStats.onDevice.ok)}/${numberFormat.format(aiStats.onDevice.total)})`}
+            value={`${numberFormat.format(onDeviceRate)}%`}
+            icon={<Activity className="h-4 w-4" aria-hidden="true" />}
+          />
+          <StatCard
+            label={t("aiRequests")}
+            value={numberFormat.format(aiRequests)}
+            icon={<Sparkles className="h-4 w-4" aria-hidden="true" />}
+          />
+          <StatCard
+            label={`${t("aiSuccessRate")} (${numberFormat.format(aiSuccesses)}/${numberFormat.format(aiRequests)})`}
+            value={`${numberFormat.format(aiSuccessRate)}%`}
+            icon={<BarChart3 className="h-4 w-4" aria-hidden="true" />}
+          />
+          <StatCard
+            label={t("aiOpenCode")}
+            value={numberFormat.format(openCodeTotal)}
+            icon={<MonitorSmartphone className="h-4 w-4" aria-hidden="true" />}
+          />
+          <StatCard
+            label={t("aiUsersAtLimit")}
+            value={numberFormat.format(aiStats.usersAtOpenCodeLimit)}
+            icon={<Users className="h-4 w-4" aria-hidden="true" />}
+          />
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[620px] text-start text-[12px]">
+            <thead>
+              <tr className="border-b border-border/60 text-[10px] uppercase tracking-wide text-muted-foreground">
+                <th className="px-2 py-2 text-start font-medium">{t("aiProvider")}</th>
+                <th className="px-2 py-2 text-start font-medium">{t("aiModel")}</th>
+                <th className="px-2 py-2 text-end font-medium">{t("aiRequests")}</th>
+                <th className="px-2 py-2 text-end font-medium">{t("aiSuccessRate")}</th>
+                <th className="px-2 py-2 text-end font-medium">{t("aiLatency")}</th>
+                <th className="px-2 py-2 text-start font-medium">{t("aiReasons")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {aiStats.providers.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                    {t("aiNoData")}
+                  </td>
+                </tr>
+              ) : (
+                aiStats.providers.map((provider) => (
+                  <tr
+                    key={`${provider.provider}:${provider.model}`}
+                    className="border-b border-border/40 last:border-0"
+                  >
+                    <td className="px-2 py-2.5 font-medium">{provider.provider}</td>
+                    <td dir="ltr" className="px-2 py-2.5 text-muted-foreground">
+                      {provider.model || "-"}
+                    </td>
+                    <td className="numeric px-2 py-2.5 text-end">
+                      {numberFormat.format(provider.requests)}
+                    </td>
+                    <td className="numeric px-2 py-2.5 text-end">
+                      {provider.requests > 0
+                        ? `${numberFormat.format(Math.round((provider.successes / provider.requests) * 100))}%`
+                        : "-"}
+                    </td>
+                    <td className="numeric px-2 py-2.5 text-end">
+                      {numberFormat.format(provider.averageLatencyMs)} ms
+                    </td>
+                    <td dir="ltr" className="px-2 py-2.5 text-muted-foreground">
+                      {provider.reasons.length > 0
+                        ? provider.reasons
+                            .map((reason) => `${reason.reason} ×${numberFormat.format(reason.count)}`)
+                            .join(", ")
+                        : "-"}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {aiStats.openCodeDaily.length > 0 ? (
+          <div className="mt-4 overflow-x-auto">
+            <p className="mb-2 text-[11px] font-medium">{t("aiOpenCodeDaily")}</p>
+            <table className="w-full min-w-[300px] text-start text-[12px]">
+              <thead>
+                <tr className="border-b border-border/60 text-[10px] uppercase tracking-wide text-muted-foreground">
+                  <th className="px-2 py-2 text-start font-medium">{t("date")}</th>
+                  <th className="px-2 py-2 text-end font-medium">{t("count")}</th>
+                  <th className="px-2 py-2 text-end font-medium">{t("aiDailyLimit")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {aiStats.openCodeDaily.map((entry) => (
+                  <tr key={entry.date} className="border-b border-border/40 last:border-0">
+                    <td className="numeric px-2 py-2 text-muted-foreground">{entry.date}</td>
+                    <td className="numeric px-2 py-2 text-end">{numberFormat.format(entry.count)}</td>
+                    <td className="numeric px-2 py-2 text-end text-muted-foreground">
+                      {numberFormat.format(aiStats.openCodeLimit)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </section>
 
       <div className="mt-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-5">
         <div className="flex items-center justify-between gap-3">

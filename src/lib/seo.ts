@@ -7,6 +7,7 @@ export const ORGANIZATION_NAME = "DevXor Team";
 export const ORGANIZATION_URL = "https://www.devxor.team";
 export const AUTHOR_NAME = "Omar Farghaly";
 export const AUTHOR_URL = "https://farghaly.dev";
+export const OG_IMAGE_VERSION = "2";
 
 export function getSiteUrl(): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
@@ -25,7 +26,11 @@ function languageUrl(path: string, locale: AppLocale): string {
 }
 
 function imageUrl(page: SeoPage, locale: AppLocale): string {
-  return absoluteUrl(`/og?page=${page}&lang=${locale}`);
+  return ogImageUrl(page, locale);
+}
+
+export function ogImageUrl(page: SeoPage, locale: AppLocale): string {
+  return absoluteUrl(`/og/${locale}/${page}.png?v=${OG_IMAGE_VERSION}`);
 }
 
 export function buildPageMetadata({

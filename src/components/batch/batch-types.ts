@@ -17,6 +17,8 @@ export interface DraftDose {
 
 export type OcrStatus = "queued" | "processing" | "ready" | "error";
 
+export type AiStatus = "idle" | "reading" | "offer" | "unavailable";
+
 export interface BatchDraft {
   id: string;
   source: ReadingSource;
@@ -32,6 +34,12 @@ export interface BatchDraft {
   warnings: OcrWarning[];
   debug?: OcrDebug;
   dateAssumedYear: boolean;
+  aiStatus: AiStatus;
+  aiAssisted: boolean;
+  aiCheck: boolean;
+  dateCheck: boolean;
+  editedValue: boolean;
+  editedDate: boolean;
   expanded: boolean;
   decision: "save" | "skip" | null;
   decisionTouched: boolean;
@@ -73,6 +81,7 @@ export function validateDraft(
   timeZone: string,
 ): DraftIssue | null {
   if (draft.ocrStatus === "queued" || draft.ocrStatus === "processing") return "processing";
+  if (draft.aiStatus === "reading") return "processing";
   if (draftMgValue(draft, unit) == null) return "value";
   const measured = parseZonedDateTimeLocal(draft.measuredAt, timeZone);
   if (!measured || Number.isNaN(measured.getTime())) return "date";

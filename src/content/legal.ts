@@ -240,7 +240,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
     intro:
       "توضح هذه السياسة ما يجمعه Sokra، ولماذا، وكيف يمكنك التحكم في بياناتك. الهدف بسيط: أقل قدر ممكن من البيانات، ووضوح كامل في استخدامها.",
     effectiveLabel: "تاريخ السريان",
-    effectiveDate: "2 ديسمبر 2026",
+    effectiveDate: "3 ديسمبر 2026",
     tocLabel: "محتويات الصفحة",
     contactLabel: "التواصل",
     contactBody: "لأي سؤال أو طلب يتعلق بالخصوصية، تواصل معنا عبر موقع DevXor Team.",
@@ -285,7 +285,17 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "photos",
         title: "صور جهاز القياس",
         body: [
-          "تتم معالجة صور جهاز القياس للتعرف على الأرقام محلياً داخل جهازك. لا تُرفع الصور إلى خادم Sokra، ولا نحتفظ بها بعد انتهاء المعالجة إلا إذا اخترت حفظها في التخزين المحلي للعرض داخل المتصفح.",
+          "تتم معالجة صور جهاز القياس للتعرف على الأرقام محلياً داخل جهازك افتراضياً. لا تُرفع الصور إلى خادم Sokra، ولا نحتفظ بها بعد انتهاء المعالجة إلا إذا اخترت حفظها في التخزين المحلي للعرض داخل المتصفح.",
+          "الاستثناء الوحيد هو القراءة بالذكاء الاصطناعي: عندما لا تكون قراءة الجهاز واثقة بما يكفي وتكون متصلاً بالإنترنت، قد تُرسل صورة شاشة الجهاز المقصوصة تلقائياً إلى خدمات ذكاء اصطناعي مجانية لقراءة الأرقام. وإذا لم تنجح، يُعرض عليك زر «جرّب الذكاء الاصطناعي» لإرسالها إلى خطوة مدفوعة بعد موافقتك. التفاصيل في القسم التالي.",
+        ],
+      },
+      {
+        id: "ai-reading",
+        title: "القراءة بالذكاء الاصطناعي",
+        body: [
+          "عند استخدام القراءة بالذكاء الاصطناعي، تُرسل صورة شاشة جهاز القياس المقصوصة فقط (بحد أقصى نحو 800 بكسل) إلى مزوّد ذكاء اصطناعي لقراءة القيمة والتاريخ والوقت. لا تتضمن الصورة اسمك أو بريدك أو أي بيانات حساب، ولا يخزّن Sokra الصورة على خوادمه؛ يُحتفظ فقط ببصمة تجزئة غير قابلة للعكس لأغراض الحدود والإحصاءات.",
+          "قد تستخدم بعض خدمات الذكاء الاصطناعي المجانية الصور المُرسلة لتحسين نماذجها وفق سياساتها الخاصة. لا ترسل صورة إذا كنت لا توافق على ذلك؛ تظل القراءة على الجهاز وإدخال القيمة يدوياً متاحين دائماً.",
+          "نتائج الذكاء الاصطناعي اقتراحات قابلة للخطأ، ويجب مراجعتها قبل الحفظ مثل أي قراءة أخرى. قد تُستخدم حدود استخدام يومية للخطوة المدفوعة، وتُحفظ عدادات مجهولة (المستخدم والتاريخ وبصمة الصورة) لعرض إحصاءات الاستخدام في لوحة الإدارة.",
         ],
       },
       {
@@ -360,7 +370,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
     intro:
       "This policy explains what Sokra collects, why, and how you can control your data. The goal is simple: collect as little as possible and be completely clear about how it is used.",
     effectiveLabel: "Effective date",
-    effectiveDate: "December 2, 2026",
+    effectiveDate: "December 3, 2026",
     tocLabel: "On this page",
     contactLabel: "Contact",
     contactBody: "For any privacy question or request, contact us through the DevXor Team website.",
@@ -406,6 +416,16 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         title: "Meter photos",
         body: [
           "Meter photos are processed locally on your device to read the numbers. Photos are not uploaded to the Sokra server, and we do not retain them after processing unless you choose to keep them in local browser storage for display.",
+          "The only exception is AI reading: when the on-device reading is not confident enough and you are online, the cropped meter-screen image may be sent automatically to free AI services to read the numbers. If those fail, a “Try AI” button offers to send it to a paid step after your confirmation. Details are in the next section.",
+        ],
+      },
+      {
+        id: "ai-reading",
+        title: "AI-assisted reading",
+        body: [
+          "When AI reading is used, only the cropped meter-screen image (at most about 800 px) is sent to an AI provider to read the value, date, and time. It contains no name, email, or other account data, and Sokra does not store the image on its servers; only a non-reversible hash is kept for limits and statistics.",
+          "Some free AI services may use submitted images to improve their models under their own policies. Do not send an image if you do not agree; on-device reading and manual entry remain available. AI results are suggestions and must be reviewed before saving.",
+          "The paid step may have daily usage limits. Anonymous counters (user, date, image hash, provider, success) are stored to enforce those limits and to show usage statistics in the admin dashboard.",
         ],
       },
       {

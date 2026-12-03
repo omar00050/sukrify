@@ -11,7 +11,19 @@ const ENV_KEYS = [
   "VAPID_PUBLIC_KEY",
   "VAPID_PRIVATE_KEY",
   "VAPID_SUBJECT",
+  "OPENROUTER_API_KEY",
+  "OPENCODE_GO_API_KEY",
+  "GEMINI_API_KEY",
+  "OCR_OPENCODE_DAILY_LIMIT",
+  "OCR_OPENCODE_PER_IMAGE_LIMIT",
 ] as const;
+
+function optionalInt(defaultValue: number, min: number, max: number) {
+  return z.preprocess(
+    (value) => (value === "" || value == null ? undefined : value),
+    z.coerce.number().int().min(min).max(max).default(defaultValue),
+  );
+}
 
 function literalQuoted(value: string | undefined): boolean {
   if (!value) return false;
@@ -78,6 +90,11 @@ export const envSchema = z.object({
   VAPID_PUBLIC_KEY: z.string().trim().default(""),
   VAPID_PRIVATE_KEY: z.string().trim().default(""),
   VAPID_SUBJECT: z.string().trim().default(""),
+  OPENROUTER_API_KEY: z.string().trim().default(""),
+  OPENCODE_GO_API_KEY: z.string().trim().default(""),
+  GEMINI_API_KEY: z.string().trim().default(""),
+  OCR_OPENCODE_DAILY_LIMIT: optionalInt(20, 1, 1000),
+  OCR_OPENCODE_PER_IMAGE_LIMIT: optionalInt(3, 1, 100),
 }).superRefine((env, context) => {
   const keysConfigured = Boolean(env.VAPID_PUBLIC_KEY || env.VAPID_PRIVATE_KEY);
   if (keysConfigured && !(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY)) {

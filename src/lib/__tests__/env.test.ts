@@ -16,6 +16,28 @@ describe("environment validation", () => {
     const env = parseEnv(validEnv);
     expect(env.PORT).toBe(3000);
     expect(env.ADMIN_EMAILS).toContain("owner@example.com");
+    expect(env.OPENROUTER_API_KEY).toBe("");
+    expect(env.OPENCODE_GO_API_KEY).toBe("");
+    expect(env.GEMINI_API_KEY).toBe("");
+    expect(env.OCR_OPENCODE_DAILY_LIMIT).toBe(20);
+    expect(env.OCR_OPENCODE_PER_IMAGE_LIMIT).toBe(3);
+  });
+
+  it("keeps AI keys independent and validates optional limits", () => {
+    const env = parseEnv({
+      ...validEnv,
+      OPENROUTER_API_KEY: "or-key",
+      OCR_OPENCODE_DAILY_LIMIT: "5",
+    });
+    expect(env.OPENROUTER_API_KEY).toBe("or-key");
+    expect(env.OCR_OPENCODE_DAILY_LIMIT).toBe(5);
+    expect(env.OCR_OPENCODE_PER_IMAGE_LIMIT).toBe(3);
+    expect(() =>
+      parseEnv({ ...validEnv, OCR_OPENCODE_DAILY_LIMIT: "0" }),
+    ).toThrow(/OCR_OPENCODE_DAILY_LIMIT/);
+    expect(() => parseEnv({ ...validEnv, OPENCODE_GO_API_KEY: "'quoted'" })).toThrow(
+      /OPENCODE_GO_API_KEY contains literal quotes/,
+    );
   });
 
   it("rejects literal quotes with the variable name", () => {

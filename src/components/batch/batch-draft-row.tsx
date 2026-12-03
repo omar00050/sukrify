@@ -56,6 +56,7 @@ export function BatchDraftRow({
   onUpdate,
   onRemove,
   onRetry,
+  onTryAi,
 }: {
   draft: BatchDraft;
   index: number;
@@ -67,6 +68,7 @@ export function BatchDraftRow({
   onUpdate: (patch: Partial<BatchDraft>) => void;
   onRemove: () => void;
   onRetry: () => void;
+  onTryAi: () => void;
 }) {
   const t = useTranslations("Batch");
   const tReading = useTranslations("Reading");
@@ -158,7 +160,9 @@ export function BatchDraftRow({
           ? "border-destructive/35"
           : duplicate?.kind === "possible"
             ? "border-status-high/35"
-            : "border-border/75",
+            : draft.aiCheck || draft.dateCheck
+              ? "border-status-high/45"
+              : "border-border/75",
       )}
     >
       <div className="flex gap-3 p-3.5">
@@ -203,6 +207,43 @@ export function BatchDraftRow({
                   <span className="hidden sm:inline">· {confidenceLabel}</span>
                 </button>
               ) : null}
+              {draft.aiAssisted ? (
+                <Badge variant="outline" className="gap-1 border-primary/20 bg-primary-soft px-1.5 py-0.5 text-[9px] text-primary">
+                  <Sparkles className="h-2.5 w-2.5" />
+                  {t("aiAssisted")}
+                </Badge>
+              ) : null}
+              {draft.aiCheck ? (
+                <Badge variant="high" className="px-1.5 py-0.5 text-[9px]">
+                  {t("aiCheckValue")}
+                </Badge>
+              ) : null}
+              {draft.dateCheck ? (
+                <Badge variant="high" className="px-1.5 py-0.5 text-[9px]">
+                  {t("aiCheckDate")}
+                </Badge>
+              ) : null}
+              {draft.aiStatus === "reading" ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-primary/20 bg-primary-soft px-1.5 py-0.5 text-[9px] font-medium text-primary">
+                  <LoaderCircle className="h-2.5 w-2.5 animate-spin" />
+                  {t("aiReading")}
+                </span>
+              ) : null}
+              {draft.aiStatus === "offer" ? (
+                <button
+                  type="button"
+                  onClick={onTryAi}
+                  className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary-soft px-1.5 py-0.5 text-[9px] font-medium text-primary transition-colors hover:bg-primary-soft/70"
+                >
+                  <Sparkles className="h-2.5 w-2.5" />
+                  {t("aiTry")}
+                </button>
+              ) : null}
+              {draft.aiStatus === "unavailable" ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-1.5 py-0.5 text-[9px] font-medium text-muted-foreground">
+                  {t("aiUnavailableShort")}
+                </span>
+              ) : null}
               {draft.ocrStatus === "error" ? (
                 <Badge variant="veryHigh" className="px-1.5 py-0.5 text-[9px]">
                   {t("needsReview")}
@@ -229,6 +270,18 @@ export function BatchDraftRow({
             </Button>
           </div>
 
+          {draft.aiStatus === "unavailable" && !isProcessing ? (
+            <p className="mt-2 text-[10px] leading-4 text-muted-foreground">
+              {t("aiUnavailableHelp")}
+            </p>
+          ) : null}
+          {draft.aiCheck && !isProcessing ? (
+            <p className="mt-2 text-[10px] leading-4 text-status-high">{t("aiCheckValueHint")}</p>
+          ) : null}
+          {draft.dateCheck && !isProcessing ? (
+            <p className="mt-2 text-[10px] leading-4 text-status-high">{t("aiCheckDateHint")}</p>
+          ) : null}
+
           {isProcessing ? (
             <div className="mt-3 flex items-center gap-2 text-[12px] text-muted-foreground">
               <LoaderCircle className="h-3.5 w-3.5 animate-spin text-primary" />
@@ -252,7 +305,9 @@ export function BatchDraftRow({
                       value={draft.special ? "" : draft.value}
                       placeholder={draft.special ?? ""}
                       disabled={Boolean(draft.special)}
-                      onChange={(event) => onUpdate({ value: event.target.value })}
+                      onChange={(event) =>
+                        onUpdate({ value: event.target.value, editedValue: true, aiCheck: false })
+                      }
                       dir="ltr"
                       className={cn(
                         "numeric h-10 pe-14 text-start",
@@ -273,10 +328,13 @@ export function BatchDraftRow({
                     id={`draft-date-${draft.id}`}
                     type="datetime-local"
                     value={draft.measuredAt}
-                    onChange={(event) => onUpdate({ measuredAt: event.target.value })}
+                    onChange={(event) =>
+                      onUpdate({ measuredAt: event.target.value, editedDate: true, dateCheck: false })
+                    }
                     className={cn(
                       "h-10",
                       shouldShowIssue && (issue === "date" || issue === "future") && "border-destructive",
+                      draft.dateCheck && "border-status-high",
                     )}
                   />
                 </div>
@@ -313,6 +371,8 @@ export function BatchDraftRow({
                       onUpdate({
                         special: draft.special === option ? null : option,
                         value: "",
+                        editedValue: true,
+                        aiCheck: false,
                       })
                     }
                     aria-pressed={draft.special === option}
@@ -519,7 +579,7 @@ export function BatchDraftRow({
                     <div className="space-y-1.5 rounded-lg bg-muted/35 px-2.5 py-2">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-[9px] text-muted-foreground">
-                          {tOcr("trainedModel")}
+                          {draft.aiAssisted ? t("aiAssisted") : tOcr("trainedModel")}
                           {confidence != null ? (
                             <span className={cn("ms-1.5 font-medium", confidence >= 75 ? "text-status-inRange" : confidence >= 50 ? "text-status-high" : "text-destructive")}>
                               {confidence}%

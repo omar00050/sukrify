@@ -21,9 +21,10 @@ The interface is Arabic-first with full RTL support, and ships in English as wel
   - A custom seven-segment decoder runs in a Web Worker as the primary reader, fully on-device.
   - Integral-image adaptive thresholding, denoising, line/digit-box projection, skew-aware segment sampling, and per-digit confidence.
   - HI/LO, date/time/AM-PM checks, and strict value validation; Tesseract is used only as a fallback.
+  - Online AI assist when the on-device read is uncertain: free OpenRouter/Gemini vision models run automatically before an optional paid OpenCode last step, with daily/per-image limits and no images stored.
   - OpenCV.js runs lazily in a separate worker for LCD contour detection, optical-flow tracking, and perspective warping.
   - Hidden debug view (tap the confidence badge 5×) shows the processed mask, digit boxes, and lit segments.
-  - Pluggable `ReadingExtractor` interface for a future vision model.
+  - Pluggable `ReadingExtractor` interface shared by the on-device reader and the server-side AI providers.
 - **Batch entry**
   - Camera stays open for "capture next", multiple uploads, or multiple manual rows.
   - Background OCR queue per draft row.
@@ -64,7 +65,7 @@ The interface is Arabic-first with full RTL support, and ships in English as wel
   - Offline public pages: the install precache covers the app shell, fonts, and icons. OpenCV.js, both OCR workers, and the Tesseract fallback assets (~13 MB) are **not** downloaded at install; they are cached into a separate runtime cache the first time a camera/upload OCR screen opens, and served cache-first afterwards, so OCR still works offline after that first load. Profile, batch, and other user-data HTML is deliberately never cached.
   - “New version available” toast when an updated service worker is waiting.
 - **SEO and public content**
-  - Per-page canonical URLs, Arabic/English hreflang, Open Graph/Twitter images generated with `next/og`, JSON-LD, sitemap, and robots rules.
+  - Per-page canonical URLs, Arabic/English hreflang, pre-rendered 1200×630 Open Graph/Twitter images, JSON-LD, sitemap, and robots rules.
   - Arabic and English About, Terms of Use, and Privacy Policy pages.
   - Patient profiles are always `noindex, nofollow` and excluded from the sitemap, even when public.
 - **Account data rights**
@@ -118,6 +119,7 @@ sokra/
 │   ├── icons/                    # generated PWA/app icons incl. maskable
 │   ├── tesseract/                # fallback worker + WASM cores
 │   ├── traineddata/              # ssd (integer) + eng models
+│   ├── og/                       # pre-rendered OG images (ar/en × 6 pages)
 │   ├── opencv/                   # generated OpenCV.js + license
 │   ├── ocr/                      # generated OpenCV + segment workers
 │   ├── offline.html              # offline navigation fallback
@@ -131,6 +133,7 @@ sokra/
 │   ├── copy-opencv.mjs           # copies OpenCV.js + license
 │   ├── build-ocr-workers.mjs     # bundles both OCR workers
 │   ├── generate-meter-fixtures.mjs
+│   ├── generate-og.ts            # headless-Chrome OG image renderer
 │   └── build-sw.mjs              # hashes build assets → public/sw.js
 └── src/
     ├── app/                      # pages, sitemap/robots/OG, API route handlers
@@ -184,6 +187,12 @@ ADMIN_EMAILS="you@example.com"
 VAPID_PUBLIC_KEY="<npx web-push generate-vapid-keys --json>"
 VAPID_PRIVATE_KEY="<same command>"
 VAPID_SUBJECT="mailto:you@example.com"
+# Optional AI reading providers (each key is independent; empty = skipped):
+OPENROUTER_API_KEY="<OpenRouter key for free vision models>"
+GEMINI_API_KEY="<optional Gemini free-tier key>"
+OPENCODE_GO_API_KEY="<optional OpenCode Go key for the paid last step>"
+OCR_OPENCODE_DAILY_LIMIT=20
+OCR_OPENCODE_PER_IMAGE_LIMIT=3
 ```
 
 Generate the analytics salt with `openssl rand -hex 32`. Startup validation requires `ANALYTICS_SALT` (at least 16 characters); raw IPs are never stored as a fallback.
@@ -197,6 +206,8 @@ Generate the VAPID pair with `npx web-push generate-vapid-keys --json`. Push not
 - `AUTH_URL` and `NEXT_PUBLIC_APP_URL` must be valid `http`/`https` URLs.
 - `PORT` must be an integer from 1 to 65535 (defaults to 3000).
 - `ADMIN_EMAILS` must be a comma-separated list of valid emails; leave it empty to disable the admin analytics dashboard for everyone.
+- `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, and `OPENCODE_GO_API_KEY` are optional and independent. A missing key simply skips that provider, so the app starts with any combination (including none, where only on-device reading works).
+- `OCR_OPENCODE_DAILY_LIMIT` (default 20) and `OCR_OPENCODE_PER_IMAGE_LIMIT` (default 3) must be positive integers; empty values use the defaults.
 
 A common hosting-panel mistake is pasting values **with the surrounding quotes included** (for example `AUTH_SECRET="abc..."` where the quotes become part of the value). The validator detects literal quotes and fails with a message telling you to remove them in the hosting panel or `.env` file.
 
@@ -241,8 +252,10 @@ npm run db:migrate       # prisma migrate dev
 npm run db:deploy        # prisma migrate deploy
 npm run db:studio        # Prisma Studio
 npm run icons            # regenerate app icons from public/logo-mark.svg
+npm run og:generate      # re-render public/og/*.png (Chromium or system Chrome)
 npm run assets:tesseract # copy worker/core and gzip models if raw models exist
 npm run ocr:accuracy     # real photos + generated variations + synthetic accuracy report
+npm run ocr:ai-benchmark # free AI models vs the real fixtures (add -- --write-ranking)
 ```
 
 `npm run build` copies OpenCV and builds the OCR workers before Next.js, then bundles `dist-server/server.cjs` and `public/sw.js`. It needs devDependencies (`esbuild` for the server/workers and `tsx` if you run the seed). Do not install with `--omit=dev` or `NODE_ENV=production npm ci` on a build machine; install normally, then run the production start command.
@@ -313,7 +326,7 @@ A public-profile viewer can enable “Notify me of new readings”. The preferen
 - All canonical, Open Graph, sitemap, robots, and JSON-LD URLs derive from `NEXT_PUBLIC_APP_URL`; there is no production domain in the source.
 - Arabic is the default at clean URLs. `?lang=en` (or `?lang=ar`) is honored by `src/proxy.ts` and produces a server-rendered English document with `lang="en" dir="ltr"`; it also persists the language cookie.
 - Each public page has a unique title (rendered as `%s | Sokra`), description, keywords, self-canonical, and Arabic/English/`x-default` hreflang alternates. Login and signup are included because they are public; dashboard, profiles, admin, and settings are excluded.
-- `src/app/og/route.tsx` generates a 1200×630 Open Graph image for every public page and language with `next/og`, the Sokra mark, and brand colors. Metadata points social cards at the correct localized image.
+- Open Graph/Twitter images are pre-rendered 1200×630 PNGs under `public/og/<lang>/<page>.png`, generated by `npm run og:generate` (`scripts/generate-og.ts`). The script renders an HTML template with `dir="rtl"` and the embedded IBM Plex Sans Arabic weights in headless Chromium, so Arabic shaping, bidi, punctuation, and line wrapping are handled natively; English keeps the LTR layout and Arabic mirrors the header, decorative shapes, and footer. The domain printed in the footer comes from `NEXT_PUBLIC_APP_URL` at generation time, so regenerate after changing copy, branding, fonts, or that variable (and run `npx playwright install chromium`, or let the script fall back to the system Chrome install). Metadata appends `?v=2` (`OG_IMAGE_VERSION`) to bust WhatsApp/Facebook/X previews; the legacy `/og?page=…&lang=…` route 308-redirects to the matching static file.
 - Root layout outputs JSON-LD for the DevXor Team Organization, the Sokra WebSite, and a free `HealthApplication` WebApplication (`price: 0`, `isAccessibleForFree: true`).
 - `/sitemap.xml` includes landing, about, terms, privacy, login, and signup in both languages with `lastModified` and hreflang alternates. `/robots.txt` points to it and disallows `/api/`, `/dashboard`, `/profile/`, `/admin/`, `/settings`, `/contribute/`, and `/__internal/`.
 - `/profile/[id]` always emits `noindex, nofollow, noarchive` metadata and an `X-Robots-Tag` header, even for public profiles. It is never added to the sitemap.
@@ -337,7 +350,7 @@ This feature is intentionally self-contained and does not load any third-party s
 - A small `PageViewTracker` calls `POST /api/track` once per client page view. The API skips bots, prefetch/prerender requests, APIs, static assets, and admin pages. Profile routes are reduced to `/profile`; the patient ID never reaches the database or the admin UI.
 - Each visit stores path, locale, external referrer (host + path), UTM fields, a salted SHA-256 IP hash, country from offline `geoip-lite`, device/browser/OS, a first-party visit-session ID, and signed-in status. Raw IPs and user agents are not stored.
 - UTM values are captured into a first-party, `HttpOnly` campaign cookie and attached to later visits in that attribution session and to new accounts (`User.signupUtm*`).
-- `/admin/analytics` is accessible only to emails in `ADMIN_EMAILS`; all other users receive a 404. It shows visits, unique visitors, sessions, signups, a daily trend chart, top sources/campaigns/referrers/pages/countries/devices, and signups by campaign with date filters.
+- `/admin/analytics` is accessible only to emails in `ADMIN_EMAILS`; all other users receive a 404. It shows visits, unique visitors, sessions, signups, a daily trend chart, top sources/campaigns/referrers/pages/countries/devices, and signups by campaign with date filters. It also shows on-device OCR sufficiency, AI requests/success/latency and fallback reasons per provider/model, OpenCode usage per day, and users hitting the daily limit.
 - `server.ts` deletes visit rows older than 12 months once at startup and then every 24 hours.
 - Set `ANALYTICS_SALT` (secret) and `ADMIN_EMAILS` (comma-separated); if the salt is missing, tracking is skipped rather than storing unsalted hashes.
 
@@ -378,6 +391,56 @@ GMI uses `3.31 + 0.02392 × mean glucose (mg/dL)` and notes that enough readings
 - **Fallback:** Tesseract remains available only when the primary decoder cannot produce a validated result. Its `eng`/`ssd` assets stay self-hosted.
 - To swap in a future extractor, implement `ReadingExtractor` in `src/lib/ocr/types.ts`; UI code only depends on that contract.
 - Camera and OCR require HTTPS in production (or `localhost` in development). OpenCV.js and the OCR workers are runtime-cached on first use; offline OCR works after that first load.
+
+## AI-assisted reading
+
+The on-device decoder always runs first and works fully offline. When it fails validation or produces a low-confidence result **and the device is online**, the batch screen automatically runs the free AI providers for that photo (two photos at a time) and shows a small “Reading with AI…” state. The paid last step is never automatic: if the free providers cannot read the photo, the row offers a “Try AI” button; the first time, a gentle dialog suggests retaking the photo (tilt to remove reflections, avoid direct light, fill the frame) with a privacy note, and only “Try again with this photo” starts the paid step. In batch mode, “Try AI for all unreadable” queues the paid step one photo at a time. AI results go into the same editable row and nothing is saved without confirmation. Provider names, limits, and costs are never shown to normal users.
+
+**Server-side chain** (`/api/ocr`, owners and contributors, per-user and per-IP rate limits; API keys never reach the browser):
+
+1. **OpenRouter free vision models.** The model list is fetched from OpenRouter and filtered to free models that accept images and return text; non-chat models (audio/image output) are excluded. The list is cached for three hours and ordered by `src/lib/ocr/ai/model-ranking.json`, which is produced by the benchmark and also stores the cross-provider `sourceOrder` used by the free chain. Models are tried in order with a **15-second timeout**; errors, timeouts, rate limits, and invalid answers move to the next model, and failures/rate limits put that model on a cooldown. OpenRouter account data/privacy-policy errors and daily free-limit errors are logged clearly and surfaced to admins instead of being treated as model failures. The measured OpenRouter ranking starts with `nvidia/nemotron-3.5-super-vl:free`, then `nvidia/nemotron-3-nano-omni…`, then `openrouter/free`; the cross-provider `sourceOrder` inserts Gemini second overall.
+2. **Google Gemini free tier** when `GEMINI_API_KEY` is set. It uses `gemini-3.1-flash-lite`, the cheapest current Flash-Lite model that accepts image input for new API keys (Gemini 2.5 Flash-Lite is closed to new users; 3.5 Flash-Lite is more expensive). Its position in the free chain is data-driven: the benchmark writes a cross-provider `sourceOrder` into `model-ranking.json`, and the chain tries sources in that order (on-device hints and agreement decide when to stop).
+3. **OpenCode Go decision models (paid, last):** `gemini-decision-1` with `gpt-6-luna-decision` fallback at `https://opencode.ai/inference/go/systemone/v1/systemone`. The cropped screen is sent in `state` as an `image_url` part, and one `choice` question is asked per digit (value hundreds/tens/units with H/I/L/O options, month, day, hour, minute, AM/PM). The answer probabilities are combined into the reading; the lowest required-digit probability is the confidence, and anything below **0.6** is flagged low-confidence. The paid step uses an 8-second timeout. Requests identify as `sokra-ocr/1.0`.
+
+The API receives only the cropped, perspective-corrected LCD image (client-resized to at most 800 px JPEG); if screen detection failed it receives the manual crop, or the full photo downscaled as a last resort. The server hashes the image for limits and never stores it. Chat models are asked for strict JSON (`value`, `date`, `time`, `ampm`, `unit`, `confidence`); every answer is validated with Zod and the same value/date/time rules as the on-device reader. Only provider, model, latency, success, and fallback reason are logged (no images or values).
+
+**Agreement and date checks:** the on-device value is sent along with the image as a cross-check (it is not sent to the AI providers). Free models are collected until two sources agree — the on-device reading plus a free model, or two different free models — and the result is marked high confidence. When sources disagree, the chain tries one more free model as a tie-breaker; if there is still no agreement it shows the most likely value and flags the row with a “Check value” warning and a highlighted border instead of silently trusting it. If the accepted AI date is in the future or more than **90 days older** than the other readings in the batch (or today when the batch has no other dates), the row gets a “Check date” warning; this catches cases like the AI reading `02-01` from a clear `12-01` display. Editing the value or date clears the corresponding warning.
+
+**Paid-step limits** (OpenCode only): at most `OCR_OPENCODE_PER_IMAGE_LIMIT` (default 3) attempts per image and `OCR_OPENCODE_DAILY_LIMIT` (default 20) per user per day, reset at midnight in the patient's timezone (default `Africa/Cairo`). Counters live in the `AiUsage` table, which also powers the admin statistics. When the limit is reached the user only sees “AI reading isn't available right now; enter the value manually.”
+
+**Admin analytics** (`/admin/analytics`) now shows how often on-device was enough, AI requests and success rates per provider/model, fallback reasons, OpenCode usage per day, and users hitting the daily limit.
+
+**Measured on the real fixtures** (10 readable photos, 15-second free-model timeout, `npm run ocr:ai-benchmark -- --models-only`):
+
+| Provider/model | Value | Date | Time | Full | No result | Avg latency |
+|---|---|---|---|---|---|---|
+| `nvidia/nemotron-3.5-super-vl:free` | 9/10 | 6/7 | 5/7 | 7/10 | 0% | ~3.2s |
+| `gemini-3.1-flash-lite` | 8/10 | 5/7 | 5/7 | 8/10 | 20% | ~4.4s |
+| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | 8/10 | 6/7 | 6/7 | 6/10 | 10% | ~3.5s |
+| `openrouter/free` (router) | 4/10 | 3/7 | 4/7 | 3/10 | 60% | ~6.8s |
+| `google/gemma-4-26b/31b-it:free` | 0/10 | 0/7 | 0/7 | 0/10 | 100% | upstream rate-limited |
+| `opencode` · `gemini-decision-1` (paid, reference) | 6/10 | 0/7 | 2/7 | 1/10 | 30% | ~1.1s |
+
+The 15s timeout was decisive: Nemotron 3.5 went from 4/10 at 8s to **9/10** at 15s, and Nano from 1/10 to **8/10**. Gemini 3.1 Flash-Lite (**the cheapest current Flash-Lite available to new keys at $0.25/$1.50 per 1M input/output tokens**) measured **8/10 value and 8/10 full** at ~4.4s. The measured cross-provider `sourceOrder` therefore is:
+
+1. `nvidia/nemotron-3.5-super-vl:free`
+2. `gemini-3.1-flash-lite`
+3. `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`
+4. `openrouter/free`
+5. the Gemma models
+
+The free chain follows that order; Gemini is tried second because it beats Nano on full-reading accuracy and is far ahead of the router.
+
+**Final free-chain accuracy** (15s, on-device hint, agreement + tie-breaker, date checks): **value 10/10, date 7/7, time 6/7, full 9/10**. Agreement: 2 high (on-device + Gemini or two models agreeing), 1 check, 7 single; **1 date flagged** for review (an overexposed photo with no human date truth). The disagreement check fired on the last photo (on-device 131 vs AI 138): the AI’s 138 was kept and the row was marked for review. The date sanity check flagged the stale AI date on the overexposed photo; the mechanism is what would catch a `02-01`-style date.
+
+That final run happened after the per-model sweep exhausted **OpenRouter’s free daily quota** (`free-models-per-day`), so the chain correctly reported the daily-limit notice to the admin and skipped OpenRouter, leaving Gemini as the available free source (hence the seven “single” agreement rows). This is the intended behavior: a free daily limit is reported clearly, not treated as a model failure, and the Gemini fallback keeps AI reading working. Add OpenRouter credits or wait for the daily reset to use the OpenRouter sources again. The paid OpenCode step is never in the free order; it remains the last-resort button and its date/time accuracy is still weak (values are the useful part). Re-run after new keys/models:
+
+```bash
+npm run ocr:ai-benchmark -- --models-only --write-ranking
+npm run ocr:ai-benchmark -- --chain-only
+```
+
+The first command runs every free OpenRouter vision model, Gemini (when its key exists), and OpenCode (when its key exists), prints value/date/time accuracy, latency, and failure rate per model, and rewrites `src/lib/ocr/ai/model-ranking.json`. The second runs the actual free chain (15s per model, on-device hint, agreement + tie-breaker + date checks) and prints the final value/date/time accuracy, agreement counts, and flagged dates. Run them separately so the per-model sweep does not exhaust the free pools before the chain measurement. Rebuild/redeploy after a new ranking so the bundled order updates.
 
 ## PDF notes
 
@@ -451,12 +514,18 @@ ADMIN_EMAILS="owner@example.com"
 VAPID_PUBLIC_KEY="<npx web-push generate-vapid-keys --json>"
 VAPID_PRIVATE_KEY="<same command>"
 VAPID_SUBJECT="mailto:you@example.com"
+OPENROUTER_API_KEY="<optional>"
+GEMINI_API_KEY="<optional>"
+OPENCODE_GO_API_KEY="<optional>"
+OCR_OPENCODE_DAILY_LIMIT=20
+OCR_OPENCODE_PER_IMAGE_LIMIT=3
 ```
 
 - `DATABASE_URL` is absolute and outside the build directory.
 - `NEXT_PUBLIC_APP_URL` is used at build time for metadata; set it before `npm run build`.
 - `ANALYTICS_SALT` must be a new secret (at least 16 characters); changing it resets the ability to correlate hashed visitors across the change.
 - `ADMIN_EMAILS` is a comma-separated allowlist for `/admin/analytics`. Leave it empty to disable admin analytics access entirely.
+- AI keys are optional and independent; add `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, and/or `OPENCODE_GO_API_KEY` to enable the corresponding fallback. `OCR_OPENCODE_DAILY_LIMIT` and `OCR_OPENCODE_PER_IMAGE_LIMIT` default to 20 and 3.
 - Do not wrap values in extra quotes in a hosting panel. `src/lib/env.ts` rejects literal quote characters and validates the variables above before the build and at startup, naming the offending variable.
 - `VAPID_*` enables Web Push. Generate a fresh pair with `npx web-push generate-vapid-keys --json`; leave all three empty to disable push.
 - Binding to `127.0.0.1` keeps Node behind Nginx. Do not expose port 3000.
@@ -475,7 +544,7 @@ npx prisma migrate deploy
 npm run build          # Next.js + dist-server/server.cjs + public/sw.js
 ```
 
-`prisma migrate deploy` applies the pending `20261202204229_patient_date_format` migration, which adds `Patient.dateFormat` (`"MD"` by default) for the new meter date-order setting. `npm run build` also copies OpenCV.js (~13 MB) into `public/opencv`, bundles the OCR workers into `public/ocr`, and validates that the runtime OCR assets exist; the service worker does not precache them.
+`prisma migrate deploy` applies the pending migrations, including `20261202204229_patient_date_format` (adds `Patient.dateFormat`, default `"MD"`) and `20261203020000_ai_usage` (adds the `AiUsage` counters). `npm run build` also copies OpenCV.js (~13 MB) into `public/opencv`, bundles the OCR workers into `public/ocr`, and validates that the runtime OCR assets exist; the service worker does not precache them.
 
 ### 5. Start with PM2
 

@@ -8,6 +8,7 @@ import { seoFor } from "@/content/seo";
 import {
   absoluteUrl,
   getSiteUrl,
+  ogImageUrl,
   SITE_NAME,
   structuredData,
 } from "@/lib/seo";
@@ -51,7 +52,7 @@ export async function generateMetadata(): Promise<Metadata> {
       type: "website",
       images: [
         {
-          url: absoluteUrl(`/og?page=home&lang=${locale}`),
+          url: ogImageUrl("home", locale),
           width: 1200,
           height: 630,
           alt: `${home.title} | ${SITE_NAME}`,
@@ -62,7 +63,7 @@ export async function generateMetadata(): Promise<Metadata> {
       card: "summary_large_image",
       title: `${home.title} | ${SITE_NAME}`,
       description: home.description,
-      images: [absoluteUrl(`/og?page=home&lang=${locale}`)],
+      images: [ogImageUrl("home", locale)],
     },
     robots: {
       index: true,

@@ -20,6 +20,17 @@ import { useErrorMessage } from "@/hooks/use-error-message";
 import { findDuplicateKind, toDisplayGlucose } from "@/lib/glucose";
 import { toDateTimeLocalValue } from "@/lib/dates";
 import { getReadingExtractor } from "@/lib/ocr";
+import type { ReadingExtraction } from "@/lib/ocr/types";
+import type { OcrWarning } from "@/lib/ocr/types";
+import {
+  buildAiMeasuredAt,
+  reportOnDeviceResult,
+  requestAiReading,
+  type AiDeviceHint,
+  type AiResponse,
+} from "@/lib/ocr/ai-client";
+import { evaluateAiDateCheck } from "@/lib/ocr/ai-date-check";
+import { parseZonedDateTimeLocal } from "@/lib/timezone";
 import {
   draftCandidate,
   draftToReadingInput,
@@ -49,6 +60,17 @@ type BatchMode = "camera" | "upload" | "manual";
 interface PhotoJob {
   id: string;
   blob: Blob;
+  device?: AiDeviceHint;
+}
+
+function extractionNeedsAi(extraction: ReadingExtraction): boolean {
+  const hasValue = extraction.value != null || Boolean(extraction.special);
+  return (
+    !hasValue ||
+    extraction.confidence < 55 ||
+    extraction.warnings.includes("date_missing") ||
+    extraction.warnings.includes("time_missing")
+  );
 }
 
 export function BatchWorkspace({
@@ -75,6 +97,7 @@ export function BatchWorkspace({
   const [attemptedSave, setAttemptedSave] = useState(false);
   const [cropQueue, setCropQueue] = useState<File[]>([]);
   const [cropIndex, setCropIndex] = useState(0);
+  const [aiTips, setAiTips] = useState<{ ids: string[]; scope: "single" | "all" } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const queueRef = useRef<PhotoJob[]>([]);
@@ -82,12 +105,22 @@ export function BatchWorkspace({
   const mountedRef = useRef(true);
   const blobsRef = useRef(new Map<string, Blob>());
   const imageUrlsRef = useRef(new Set<string>());
+  const aiQueueRef = useRef<PhotoJob[]>([]);
+  const aiRunningRef = useRef(0);
+  const paidQueueRef = useRef<string[]>([]);
+  const paidRunningRef = useRef(false);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const aiTipShownRef = useRef(new Set<string>());
 
   useEffect(() => {
     mountedRef.current = true;
+    aiAbortRef.current = new AbortController();
     return () => {
       mountedRef.current = false;
       queueRef.current = [];
+      aiQueueRef.current = [];
+      paidQueueRef.current = [];
+      aiAbortRef.current?.abort();
       for (const url of imageUrlsRef.current) URL.revokeObjectURL(url);
       imageUrlsRef.current.clear();
       blobsRef.current.clear();
@@ -99,6 +132,204 @@ export function BatchWorkspace({
       current.map((draft) => (draft.id === id ? { ...draft, ...patch } : draft)),
     );
   }, []);
+
+  function applyAiResponse(id: string, response: AiResponse) {
+    setDrafts((current) =>
+      current.map((draft) => {
+        if (draft.id !== id) return draft;
+        if (!response.reading) {
+          const aiStatus =
+            response.paidStatus === "limit"
+              ? "unavailable"
+              : response.paidAvailable
+                ? "offer"
+                : "idle";
+          return { ...draft, aiStatus };
+        }
+        const reading = response.reading;
+        const valueApplied =
+          !draft.editedValue && (Boolean(reading.special) || reading.value != null);
+        const patch: Partial<BatchDraft> = {
+          aiStatus: "idle",
+          aiAssisted: true,
+          expanded: true,
+          aiCheck: response.agreement === "check" && valueApplied,
+          dateCheck: false,
+        };
+        const warnings = new Set<OcrWarning>(draft.warnings);
+        if (valueApplied) {
+          warnings.delete("low_confidence");
+          if (reading.lowConfidence) warnings.add("low_confidence");
+          if (reading.special) {
+            patch.value = "";
+            patch.special = reading.special;
+            patch.confidence = Math.round(reading.confidence * 100);
+          } else if (reading.value != null) {
+            patch.value = String(toDisplayGlucose(reading.value, unit));
+            patch.special = null;
+            patch.confidence = Math.round(reading.confidence * 100);
+          }
+        }
+        if (reading.value != null || reading.special) warnings.delete("value_missing");
+        if (!draft.editedDate) {
+          const timeMatch = draft.measuredAt.match(/T(\d{1,2}):(\d{2})/);
+          const fallbackTime = timeMatch
+            ? { hour: Number(timeMatch[1]), minute: Number(timeMatch[2]) }
+            : null;
+          const measured = buildAiMeasuredAt(reading, timeZone, fallbackTime);
+          if (measured) {
+            patch.measuredAt = toDateTimeLocalValue(measured.measuredAt, timeZone);
+            patch.dateAssumedYear = measured.assumedYear;
+            const otherDates = current
+              .filter((other) => other.id !== id && other.ocrStatus === "ready")
+              .map((other) => parseZonedDateTimeLocal(other.measuredAt, timeZone))
+              .filter(
+                (date): date is Date => date instanceof Date && !Number.isNaN(date.getTime()),
+              );
+            patch.dateCheck = evaluateAiDateCheck({
+              measuredAt: new Date(measured.measuredAt),
+              otherDates,
+            }).check;
+          }
+        }
+        if (reading.date) warnings.delete("date_missing");
+        if (reading.time) {
+          warnings.delete("time_missing");
+          warnings.delete("time_without_meridiem");
+        }
+        patch.warnings = [...warnings];
+        return { ...draft, ...patch };
+      }),
+    );
+  }
+
+  async function pumpFreeAi() {
+    while (
+      mountedRef.current &&
+      aiRunningRef.current < 2 &&
+      aiQueueRef.current.length > 0
+    ) {
+      const job = aiQueueRef.current.shift()!;
+      aiRunningRef.current += 1;
+      void (async () => {
+        try {
+          const response = await requestAiReading({
+            patientId: patient.id,
+            blob: job.blob,
+            mode: "free",
+            device: job.device,
+            signal: aiAbortRef.current?.signal,
+          });
+          if (mountedRef.current) {
+            applyAiResponse(job.id, response);
+            if (response.adminNotice) {
+              toast.warning(response.adminNotice, { duration: 12_000 });
+            }
+          }
+        } finally {
+          aiRunningRef.current -= 1;
+          if (mountedRef.current) void pumpFreeAi();
+        }
+      })();
+    }
+  }
+
+  function enqueueFreeAi(id: string, blob: Blob, device?: AiDeviceHint) {
+    if (typeof navigator === "undefined" || !navigator.onLine) return;
+    aiQueueRef.current.push({ id, blob, device });
+    void pumpFreeAi();
+  }
+
+  async function pumpPaidAi() {
+    if (paidRunningRef.current) return;
+    paidRunningRef.current = true;
+    let failureNotified = false;
+    try {
+      while (mountedRef.current && paidQueueRef.current.length > 0) {
+        const id = paidQueueRef.current.shift()!;
+        const blob = blobsRef.current.get(id);
+        if (!blob) continue;
+        updateDraft(id, { aiStatus: "reading" });
+        const response = await requestAiReading({
+          patientId: patient.id,
+          blob,
+          mode: "paid",
+          signal: aiAbortRef.current?.signal,
+        });
+        if (!mountedRef.current) return;
+        applyAiResponse(id, response);
+        if (response.paidStatus === "limit") {
+          const remaining = paidQueueRef.current;
+          paidQueueRef.current = [];
+          if (remaining.length > 0) {
+            setDrafts((current) =>
+              current.map((draft) =>
+                remaining.includes(draft.id) && draft.aiStatus === "offer"
+                  ? { ...draft, aiStatus: "unavailable" }
+                  : draft,
+              ),
+            );
+          }
+          toast.info(t("aiUnavailableHelp"));
+          break;
+        }
+        if (!response.reading && !failureNotified) {
+          failureNotified = true;
+          toast.info(t("aiFailed"));
+        }
+      }
+    } finally {
+      paidRunningRef.current = false;
+      if (mountedRef.current && paidQueueRef.current.length > 0) void pumpPaidAi();
+    }
+  }
+
+  function enqueuePaidAi(ids: string[]) {
+    for (const id of ids) {
+      if (!paidQueueRef.current.includes(id)) paidQueueRef.current.push(id);
+    }
+    void pumpPaidAi();
+  }
+
+  function requestTryAi(id: string) {
+    if (typeof navigator === "undefined" || !navigator.onLine) {
+      toast.info(t("aiOffline"));
+      return;
+    }
+    const draft = drafts.find((item) => item.id === id);
+    if (!draft || draft.aiStatus !== "offer") return;
+    if (!aiTipShownRef.current.has(id)) {
+      setAiTips({ ids: [id], scope: "single" });
+      return;
+    }
+    enqueuePaidAi([id]);
+  }
+
+  function requestTryAiAll() {
+    const ids = drafts
+      .filter((draft) => draft.aiStatus === "offer")
+      .map((draft) => draft.id);
+    if (ids.length === 0) return;
+    if (typeof navigator === "undefined" || !navigator.onLine) {
+      toast.info(t("aiOffline"));
+      return;
+    }
+    setAiTips({ ids, scope: "all" });
+  }
+
+  function confirmAiTips() {
+    if (!aiTips) return;
+    for (const id of aiTips.ids) aiTipShownRef.current.add(id);
+    const ids = aiTips.ids;
+    setAiTips(null);
+    enqueuePaidAi(ids);
+  }
+
+  function retakeFromAiTips() {
+    setAiTips(null);
+    setMode("camera");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   async function processQueue() {
     if (runningRef.current) return;
@@ -114,6 +345,9 @@ export function BatchWorkspace({
             dateFormat: patient.dateFormat,
           });
           if (!mountedRef.current) return;
+          const needsAi = extractionNeedsAi(extraction);
+          const online = typeof navigator !== "undefined" && navigator.onLine;
+          reportOnDeviceResult(patient.id, !needsAi);
           const patch: Partial<BatchDraft> = {
             ocrStatus: "ready",
             confidence: extraction.confidence,
@@ -125,6 +359,7 @@ export function BatchWorkspace({
                 ? String(toDisplayGlucose(extraction.value, unit))
                 : "",
             special: extraction.special,
+            aiStatus: needsAi && online ? "reading" : "idle",
             expanded:
               extraction.warnings.includes("low_confidence") ||
               Boolean(extraction.special) ||
@@ -134,15 +369,30 @@ export function BatchWorkspace({
             patch.measuredAt = toDateTimeLocalValue(extraction.measuredAt, timeZone);
           }
           updateDraft(job.id, patch);
+          if (needsAi && online) {
+            const deviceHint =
+              extraction.value != null || extraction.special
+                ? {
+                    value: extraction.value,
+                    special: extraction.special,
+                    confidence: extraction.confidence,
+                  }
+                : undefined;
+            enqueueFreeAi(job.id, job.blob, deviceHint);
+          }
         } catch (error) {
           console.warn("[ocr] extraction failed", error);
           if (!mountedRef.current) return;
+          const online = typeof navigator !== "undefined" && navigator.onLine;
+          reportOnDeviceResult(patient.id, false);
           updateDraft(job.id, {
             ocrStatus: "error",
             confidence: null,
             warnings: [],
+            aiStatus: online ? "reading" : "idle",
             expanded: true,
           });
+          if (online) enqueueFreeAi(job.id, job.blob);
         }
       }
     } finally {
@@ -170,6 +420,12 @@ export function BatchWorkspace({
       confidence: null,
       warnings: [],
       dateAssumedYear: false,
+      aiStatus: "idle",
+      aiAssisted: false,
+      aiCheck: false,
+      dateCheck: false,
+      editedValue: false,
+      editedDate: false,
       expanded: false,
       decision: null,
       decisionTouched: false,
@@ -194,6 +450,12 @@ export function BatchWorkspace({
       confidence: null,
       warnings: [],
       dateAssumedYear: false,
+      aiStatus: "idle",
+      aiAssisted: false,
+      aiCheck: false,
+      dateCheck: false,
+      editedValue: false,
+      editedDate: false,
       expanded: true,
       decision: null,
       decisionTouched: false,
@@ -210,6 +472,8 @@ export function BatchWorkspace({
     }
     blobsRef.current.delete(id);
     queueRef.current = queueRef.current.filter((job) => job.id !== id);
+    aiQueueRef.current = aiQueueRef.current.filter((job) => job.id !== id);
+    paidQueueRef.current = paidQueueRef.current.filter((queued) => queued !== id);
     setDrafts((current) => current.filter((item) => item.id !== id));
     toast.success(t("draftRemoved"));
   }
@@ -223,6 +487,10 @@ export function BatchWorkspace({
       warnings: [],
       debug: undefined,
       dateAssumedYear: false,
+      aiStatus: "idle",
+      aiAssisted: false,
+      aiCheck: false,
+      dateCheck: false,
     });
     queueRef.current.push({ id, blob });
     void processQueue();
@@ -280,8 +548,12 @@ export function BatchWorkspace({
   }, [drafts, patient.readings, unit, timeZone]);
 
   const processingCount = drafts.filter(
-    (draft) => draft.ocrStatus === "queued" || draft.ocrStatus === "processing",
+    (draft) =>
+      draft.ocrStatus === "queued" ||
+      draft.ocrStatus === "processing" ||
+      draft.aiStatus === "reading",
   ).length;
+  const aiOfferCount = drafts.filter((draft) => draft.aiStatus === "offer").length;
   const saveRows = drafts.filter(
     (draft) => effectiveDecision(draft, duplicates.get(draft.id)) === "save",
   );
@@ -509,12 +781,26 @@ export function BatchWorkspace({
                 ) : null}
               </p>
             </div>
-            {processingCount > 0 ? (
-              <Badge variant="secondary" className="gap-1.5">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
-                {t("processingCount", { count: processingCount })}
-              </Badge>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {aiOfferCount > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={requestTryAiAll}
+                  className="h-8 gap-1.5 text-[10px]"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {t("aiTryAll")}
+                </Button>
+              ) : null}
+              {processingCount > 0 ? (
+                <Badge variant="secondary" className="gap-1.5">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
+                  {t("processingCount", { count: processingCount })}
+                </Badge>
+              ) : null}
+            </div>
           </div>
 
           {drafts.length === 0 ? (
@@ -542,6 +828,7 @@ export function BatchWorkspace({
                   onUpdate={(patch) => updateDraft(draft.id, patch)}
                   onRemove={() => removeDraft(draft.id)}
                   onRetry={() => retryDraft(draft.id)}
+                  onTryAi={() => requestTryAi(draft.id)}
                 />
               ))}
             </div>
@@ -584,6 +871,42 @@ export function BatchWorkspace({
           setCropIndex(0);
         }}
       />
+
+      <Dialog
+        open={Boolean(aiTips)}
+        onOpenChange={(open) => {
+          if (!open) setAiTips(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("aiTipsTitle")}</DialogTitle>
+            <DialogDescription>{t("aiTipsDesc")}</DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-2">
+            {[t("aiTip1"), t("aiTip2"), t("aiTip3")].map((tip) => (
+              <li
+                key={tip}
+                className="flex items-start gap-2 rounded-xl border border-border/65 bg-muted/25 px-3 py-2 text-[11px] leading-5"
+              >
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+                {tip}
+              </li>
+            ))}
+          </ul>
+          <p className="text-[10px] leading-4 text-muted-foreground">{t("aiPrivacy")}</p>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={retakeFromAiTips}>
+              <Camera />
+              {t("aiRetake")}
+            </Button>
+            <Button type="button" onClick={confirmAiTips}>
+              <Sparkles />
+              {aiTips?.scope === "all" ? t("aiTryAllConfirm") : t("aiTryThis")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={Boolean(summary)}

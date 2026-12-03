@@ -23,7 +23,7 @@ describe("SEO metadata", () => {
     expect(meta.title).toBe("Privacy Policy");
     expect(meta.openGraph?.images).toEqual([
       expect.objectContaining({
-        url: "https://sokra.example.com/og?page=privacy&lang=en",
+        url: "https://sokra.example.com/og/en/privacy.png?v=2",
         width: 1200,
         height: 630,
       }),

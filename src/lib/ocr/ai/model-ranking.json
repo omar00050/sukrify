@@ -1,0 +1,18 @@
+{
+  "updatedAt": "2026-12-03T00:40:39.132Z",
+  "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "openrouter/free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free"
+  ],
+  "sourceOrder": [
+    "openrouter:nvidia/nemotron-3.5-super-vl:free",
+    "gemini:gemini-3.1-flash-lite",
+    "openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "openrouter:openrouter/free",
+    "openrouter:google/gemma-4-31b-it:free",
+    "openrouter:google/gemma-4-26b-a4b-it:free"
+  ]
+}
