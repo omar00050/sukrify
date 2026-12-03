@@ -1,14 +1,15 @@
 import "dotenv/config";
 import { getEnv } from "./src/lib/env";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
 import next from "next";
 import { Server as SocketIOServer } from "socket.io";
 import { PrismaClient } from "@prisma/client";
+import { getInternalSecret } from "./src/lib/internal-secret";
+import { handleInternalBroadcast } from "./src/lib/internal-broadcast";
 import { verifySocketToken } from "./src/lib/socket-auth";
 import type { PatientEventInput } from "./src/lib/socket-events";
 
-process.env.SOKRA_INTERNAL_SECRET ||= randomBytes(32).toString("hex");
+getInternalSecret();
 
 const env = getEnv();
 const dev = process.env.NODE_ENV !== "production";
@@ -18,40 +19,7 @@ const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
 const prisma = new PrismaClient();
 
-const ALLOWED_EVENTS = new Set([
-  "reading:created",
-  "reading:updated",
-  "reading:deleted",
-  "readings:reviewed",
-  "contributor:removed",
-  "contributors:changed",
-  "profile:privacy",
-  "profile:updated",
-  "profile:deleted",
-]);
 
-function isLoopback(request: IncomingMessage) {
-  const address = request.socket.remoteAddress;
-  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
-}
-
-function readBody(request: IncomingMessage, limit = 512_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    request.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > limit) {
-        reject(new Error("Payload too large"));
-        request.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    request.on("error", reject);
-  });
-}
 
 async function main() {
   await app.prepare();
@@ -107,7 +75,9 @@ async function main() {
     broadcast(patientId, event);
   };
 
-  const httpServer = createServer(async (request: IncomingMessage, response: ServerResponse) => {
+  const httpServer = createServer(async (request, response) => {
+    if (await handleInternalBroadcast(request, response, broadcast)) return;
+
     const forwardedHost = request.headers["x-forwarded-host"];
     const candidateHosts = [
       forwardedHost,
@@ -124,32 +94,6 @@ async function main() {
       return;
     }
 
-    if (request.url === "/__internal/broadcast" && request.method === "POST") {
-      const providedSecret = request.headers["x-sukrify-internal"];
-      if (!isLoopback(request) || providedSecret !== process.env.SOKRA_INTERNAL_SECRET) {
-        response.writeHead(403).end();
-        return;
-      }
-      try {
-        const raw = await readBody(request);
-        const payload = JSON.parse(raw) as { patientId?: unknown; event?: PatientEventInput };
-        if (
-          typeof payload.patientId !== "string" ||
-          payload.patientId.length < 10 ||
-          payload.patientId.length > 64 ||
-          !payload.event ||
-          !ALLOWED_EVENTS.has(payload.event.type)
-        ) {
-          response.writeHead(400).end();
-          return;
-        }
-        broadcast(payload.patientId, payload.event);
-        response.writeHead(204).end();
-      } catch {
-        response.writeHead(400).end();
-      }
-      return;
-    }
     await handle(request, response);
   });
 

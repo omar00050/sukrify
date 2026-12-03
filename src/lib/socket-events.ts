@@ -1,4 +1,8 @@
 import type { ReadingDTO } from "@/types/domain";
+import {
+  getInternalSecret,
+  INTERNAL_BROADCAST_HEADER,
+} from "@/lib/internal-secret";
 
 export type PatientSocketEvent =
   | {
@@ -65,15 +69,14 @@ export async function emitPatientEvent(patientId: string, event: PatientEventInp
     }
   }
 
-  const secret = process.env.SOKRA_INTERNAL_SECRET;
+  const secret = getInternalSecret();
   const port = process.env.PORT ?? "3000";
-  if (!secret) return;
   try {
     await fetch(`http://127.0.0.1:${port}/__internal/broadcast`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-sukrify-internal": secret,
+        [INTERNAL_BROADCAST_HEADER]: secret,
       },
       body: JSON.stringify({ patientId, event }),
     });
