@@ -181,7 +181,7 @@ Invalid configuration fails fast with a message naming the variable. See [AI-REA
 ## Documentation
 
 - [Architecture](./docs/ARCHITECTURE.md) — runtime topology, folder map, data model, storage, realtime, PWA, analytics, i18n, PDF.
-- [AI-assisted reading](./docs/AI-READING.md) — on-device pipeline, free/paid AI chain, agreement, dates, limits, multi-key failover, privacy, benchmarks.
+- [AI-assisted reading](./docs/AI-READING.md) — on-device pipeline, free/paid AI chain, hedged providers, devices, dates, limits, multi-key failover, privacy, live shake benchmark.
 - [Deployment](./docs/DEPLOYMENT.md) — Ubuntu, PM2, Nginx, HTTPS, backups, updates.
 - [User guide](https://sukrify.com/guide) — 12 sections with screenshots in Arabic and English.
 - [Site map](https://sukrify.com/sitemap) — HTML index of public pages.

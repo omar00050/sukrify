@@ -457,6 +457,38 @@ function recordTiming(started) {
   return { fps: processedTimes.length, processingMs: now - started };
 }
 
+function warpQuality(warped) {
+  if (!warped) return { sharpness: 0, glare: 0 };
+  const { data, width, height } = warped;
+  let sum = 0;
+  let sumSq = 0;
+  let count = 0;
+  let saturated = 0;
+  const step = Math.max(1, Math.floor(Math.min(width, height) / 320));
+  for (let y = 2; y < height - 2; y += step) {
+    for (let x = 2; x < width - 2; x += step) {
+      const index = y * width + x;
+      const value = data[index];
+      const lap =
+        4 * value -
+        data[index - 1] -
+        data[index + 1] -
+        data[index - width] -
+        data[index + width];
+      sum += lap;
+      sumSq += lap * lap;
+      count += 1;
+      if (value >= 245) saturated += 1;
+    }
+  }
+  const mean = count > 0 ? sum / count : 0;
+  const variance = count > 0 ? Math.max(0, sumSq / count - mean * mean) : 0;
+  return {
+    sharpness: Math.round(variance),
+    glare: count > 0 ? saturated / count : 0,
+  };
+}
+
 async function handleDetect(message) {
   const cv = await ready();
   const started = performance.now();
@@ -489,9 +521,19 @@ async function handleDetect(message) {
       if (corners) mode = "tracking";
       else previousCorners = null;
     }
+    let motionPx = 0;
     if (corners) {
       const alpha = mode === "detected" ? 0.55 : 0.72;
-      corners = smoothCorners(corners, previousCorners, alpha);
+      const smoothed = smoothCorners(corners, previousCorners, alpha);
+      if (previousCorners) {
+        const displacements = smoothed.map((point, index) => {
+          const dx = (point.x - previousCorners[index].x) * width;
+          const dy = (point.y - previousCorners[index].y) * height;
+          return Math.hypot(dx, dy);
+        });
+        motionPx = displacements.reduce((total, value) => total + value, 0) / 4;
+      }
+      corners = smoothed;
       previousCorners = corners;
       mode = "locked";
     }
@@ -499,6 +541,7 @@ async function handleDetect(message) {
     if (message.warp && corners) {
       warped = warpGray(cv, gray, width, height, corners, message.warpWidth ?? 640);
     }
+    const sharpness = warpQuality(warped);
     if (previousGray) previousGray.delete();
     previousGray = gray.clone();
     frameIndex += 1;
@@ -512,6 +555,13 @@ async function handleDetect(message) {
       fps: timing.fps,
       processingMs: timing.processingMs,
       warped,
+      quality: {
+        sharpness: sharpness.sharpness,
+        glare: sharpness.glare,
+        motionPx: Math.round(motionPx * 10) / 10,
+        motion: Math.min(1, motionPx / Math.max(1, Math.min(width, height))),
+        coverage: corners ? polygonArea(corners) : 0,
+      },
     };
   } finally {
     rgba.delete();

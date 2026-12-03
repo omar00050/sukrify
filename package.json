@@ -1,6 +1,6 @@
 {
   "name": "sukrify",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "description": "Sukrify — private blood glucose tracking for people with diabetes.",
   "scripts": {
@@ -23,7 +23,10 @@
     "ocr:accuracy": "node scripts/ocr-accuracy.mjs",
     "ocr:ai-benchmark": "node scripts/ocr-ai-benchmark.mjs",
     "guide:screenshots": "node scripts/guide-screenshots.mjs",
-    "brand:assets": "node scripts/build-brand-assets.mjs"
+    "brand:assets": "node scripts/build-brand-assets.mjs",
+    "test:e2e": "playwright test",
+    "e2e:serve": "node scripts/e2e-server.mjs",
+    "ocr:live-shake": "tsx scripts/ocr-live-shake.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",

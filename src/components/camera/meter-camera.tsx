@@ -18,7 +18,10 @@ import { DEFAULT_CAMERA_CROP, canvasToBlob, clampRect, type NormalizedRect } fro
 import { computeObjectFitRect, quadBounds, type Quad } from "@/lib/ocr/geometry";
 import { LcdWorkerClient } from "@/lib/ocr/lcd-detector";
 import { decodeSevenSegmentFrame } from "@/lib/ocr/seven-segment-reader";
-import { consensusSignature, pushVote, type LiveVote } from "@/lib/ocr/vote";
+import { parseMeterTime } from "@/lib/ocr/meter-parser";
+import { LiveReader, type LiveSnapshot } from "@/lib/ocr/live/reader";
+import type { GrayFrame } from "@/lib/ocr/live/fusion";
+import type { LiveGuidance } from "@/lib/ocr/live/quality";
 import {
   loadCameraCrop,
   loadSavedCameraId,
@@ -47,8 +50,8 @@ type LiveReading = {
 };
 
 const CAMERA_REQUEST = {
-  width: { ideal: 1920 },
-  height: { ideal: 1080 },
+  width: { ideal: 3840 },
+  height: { ideal: 2160 },
 } as const;
 
 function formatClockLabel(
@@ -90,6 +93,49 @@ function formatReadingLabel(
   return [valueLabel, date, clock].filter(Boolean).join(" · ");
 }
 
+function readingFromSnapshot(snapshot: LiveSnapshot): LiveReading | null {
+  const valueRaw = snapshot.value.raw.trim();
+  const special = valueRaw === "HI" || valueRaw === "LO" ? valueRaw : null;
+  let valueText = "";
+  if (special) {
+    valueText = special;
+  } else if (valueRaw) {
+    const numeric = Number(valueRaw);
+    valueText = Number.isFinite(numeric) ? String(numeric) : valueRaw;
+  }
+  const dateText = /^\d{4}$/.test(snapshot.date.raw)
+    ? `${snapshot.date.raw.slice(0, 2)}-${snapshot.date.raw.slice(2)}`
+    : "";
+  const meridiem = snapshot.time.meridiem;
+  const parsedTime = snapshot.time.raw
+    ? parseMeterTime(`${snapshot.time.raw}${meridiem ? ` ${meridiem}` : ""}`)
+    : null;
+  const timeText = snapshot.time.raw
+    ? parsedTime
+      ? formatClockLabel(parsedTime, meridiem, snapshot.time.raw)
+      : meridiem
+        ? `${snapshot.time.raw} ${meridiem}`
+        : snapshot.time.raw
+    : "";
+  if (!valueText && !dateText && !timeText) return null;
+  const valueConfident = snapshot.value.locked;
+  const dateConfident = snapshot.date.locked;
+  const timeConfident = snapshot.time.locked;
+  const parts = [valueText, dateText, timeText].filter(Boolean);
+  return {
+    signature: parts.join("|"),
+    text: parts.join(" · "),
+    valueText,
+    dateText,
+    timeText,
+    valueConfident,
+    dateConfident,
+    timeConfident,
+    confidence: snapshot.value.confidence,
+    low: !(valueConfident && dateConfident && timeConfident),
+  };
+}
+
 export function MeterCamera({
   onCapture,
   capturedCount,
@@ -107,10 +153,17 @@ export function MeterCamera({
   const captureFrameRef = useRef<
     (auto: boolean, corners?: Quad | null) => Promise<boolean>
   >(async () => false);
-  const votesRef = useRef<LiveVote[]>([]);
-  const dateVotesRef = useRef<LiveVote[]>([]);
-  const timeVotesRef = useRef<LiveVote[]>([]);
+  const readerRef = useRef<LiveReader>(new LiveReader());
+  const decodeLatencyRef = useRef(0);
+  const liveLogRef = useRef({ value: false, date: false });
   const lastAutoSignatureRef = useRef<string | null>(null);
+
+  function resetLiveReader() {
+    readerRef.current.reset(performance.now());
+    liveLogRef.current = { value: false, date: false };
+    lastAutoSignatureRef.current = null;
+  }
+
   const lastAutoAtRef = useRef(0);
   const autoCaptureBusyRef = useRef(false);
   const lowStreakRef = useRef(0);
@@ -133,6 +186,8 @@ export function MeterCamera({
   const [detectorFailed, setDetectorFailed] = useState(false);
   const [detectorReloadKey, setDetectorReloadKey] = useState(0);
   const [liveReading, setLiveReading] = useState<LiveReading | null>(null);
+  const [liveGuidance, setLiveGuidance] = useState<LiveGuidance>("searching");
+  const [liveQuality, setLiveQuality] = useState(0);
   const [showTip, setShowTip] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [flash, setFlash] = useState(false);
@@ -248,8 +303,7 @@ export function MeterCamera({
     setManualQuad(null);
     setDetectedQuad(null);
     detectedQuadRef.current = null;
-    votesRef.current = [];
-    lastAutoSignatureRef.current = null;
+    resetLiveReader();
     stopStream();
 
     try {
@@ -399,19 +453,39 @@ export function MeterCamera({
     }
   }
 
-  async function fullFrameBitmap(): Promise<ImageBitmap> {
+  async function fullStillBitmap(): Promise<ImageBitmap> {
     const video = videoRef.current;
     const track = videoTrack();
     const ImageCaptureCtor = (
       window as unknown as {
         ImageCapture?: new (track: MediaStreamTrack) => {
           grabFrame: () => Promise<ImageBitmap>;
+          takePhoto?: () => Promise<Blob>;
         };
       }
     ).ImageCapture;
     if (ImageCaptureCtor && track) {
+      const capture = new ImageCaptureCtor(track);
+      if (typeof capture.takePhoto === "function") {
+        try {
+          const blob = await capture.takePhoto();
+          const bitmap = await createImageBitmap(blob);
+          const videoAspect =
+            video && video.videoWidth > 0 ? video.videoWidth / video.videoHeight : 0;
+          const photoAspect = bitmap.width / bitmap.height;
+          if (
+            videoAspect === 0 ||
+            Math.abs(photoAspect - videoAspect) / videoAspect <= 0.08
+          ) {
+            return bitmap;
+          }
+          bitmap.close();
+        } catch {
+          // takePhoto isn't supported everywhere; use the live frame.
+        }
+      }
       try {
-        return await new ImageCaptureCtor(track).grabFrame();
+        return await capture.grabFrame();
       } catch {
         // Fall back to drawing the native video frame.
       }
@@ -462,7 +536,7 @@ export function MeterCamera({
         const detector = detectorRef.current;
         if (detector) {
           try {
-            const bitmap = await fullFrameBitmap();
+            const bitmap = await fullStillBitmap();
             const warped = await detector.warpImage(bitmap, quad, 1000);
             blob = warped.blob;
             ocrBlob = warped.ocrBlob;
@@ -471,12 +545,12 @@ export function MeterCamera({
           }
         }
         if (!blob) {
-          const bitmap = await fullFrameBitmap();
+          const bitmap = await fullStillBitmap();
           blob = await cropBitmap(bitmap, quadBounds(quad));
           ocrBlob = blob;
         }
       } else {
-        const bitmap = await fullFrameBitmap();
+        const bitmap = await fullStillBitmap();
         blob = await cropBitmap(bitmap, crop);
         ocrBlob = blob;
       }
@@ -484,12 +558,12 @@ export function MeterCamera({
       window.setTimeout(() => setFlash(false), 180);
       if (auto) {
         lastAutoAtRef.current = Date.now();
-        votesRef.current = [];
-        dateVotesRef.current = [];
-        timeVotesRef.current = [];
       }
       playCaptureFeedback();
       onCapture(blob, ocrBlob ?? blob);
+      resetLiveReader();
+      setLiveReading(null);
+      setLiveGuidance("searching");
       success = true;
     } catch {
       setStatus("error");
@@ -512,125 +586,78 @@ export function MeterCamera({
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) return;
+    const reader = readerRef.current;
+    reader.reset(performance.now());
+    liveLogRef.current = { value: false, date: false };
 
-    async function decodeWarped(
-      buffer: ArrayBuffer,
-      width: number,
-      height: number,
+    function publish(snapshot: LiveSnapshot): LiveReading | null {
+      const reading = readingFromSnapshot(snapshot);
+      setLiveReading(reading);
+      setLiveGuidance(snapshot.guidance);
+      setLiveQuality(snapshot.qualityScore);
+      if (process.env.NODE_ENV === "development") {
+        if (!liveLogRef.current.value && snapshot.valueLockedInMs != null) {
+          liveLogRef.current.value = true;
+          console.info(`[live-ocr] value locked in ${snapshot.valueLockedInMs} ms`);
+        }
+        if (!liveLogRef.current.date && snapshot.dateTimeLockedInMs != null) {
+          liveLogRef.current.date = true;
+          console.info(`[live-ocr] date/time locked in ${snapshot.dateTimeLockedInMs} ms`);
+        }
+      }
+      return reading;
+    }
+
+    async function maybeAutoCapture(now: number) {
+      if (autoCaptureBusyRef.current || decoding) return;
+      const reading = readingFromSnapshot(reader.snapshot());
+      if (!reading || !reader.shouldCapture(now)) return;
+      if (reading.signature === lastAutoSignatureRef.current) return;
+      autoCaptureBusyRef.current = true;
+      const currentCorners = detectedQuadRef.current;
+      try {
+        const captured = await captureFrameRef.current(true, currentCorners);
+        if (captured) {
+          lastAutoSignatureRef.current = reading.signature;
+          reader.reset(performance.now());
+          liveLogRef.current = { value: false, date: false };
+          setLiveReading(null);
+          setLiveGuidance("searching");
+        }
+      } finally {
+        autoCaptureBusyRef.current = false;
+      }
+    }
+
+    async function decodeFrame(
+      gray: GrayFrame,
+      sharpness: number,
+      kind: "full" | "top-row",
+      fused: boolean,
     ) {
       if (decoding || cancelled) return;
       decoding = true;
+      setLiveGuidance("reading");
+      const started = performance.now();
       try {
         const { result } = await decodeSevenSegmentFrame(
-          new Uint8Array(buffer),
-          width,
-          height,
-          { dateFormat },
+          gray.data,
+          gray.width,
+          gray.height,
+          { dateFormat, topRowOnly: kind === "top-row" },
         );
+        decodeLatencyRef.current = performance.now() - started;
         if (cancelled || manualOverrideRef.current) return;
-        const valueSignature =
-          result.special ?? (result.value != null ? String(result.value) : "");
-        const valueText = valueSignature;
-        const dateText = result.date
-          ? `${String(result.date.month).padStart(2, "0")}-${String(result.date.day).padStart(2, "0")}`
-          : "";
-        const timeUnambiguous =
-          Boolean(result.time) &&
-          (result.time!.hasMeridiem ||
-            Boolean(result.meridiem) ||
-            result.time!.hour > 12 ||
-            result.time!.hour === 0);
-        const meridiemKey =
-          result.meridiem ??
-          (timeUnambiguous && result.time && !result.time.hasMeridiem ? "24" : "");
-        const timeSignature = result.time
-          ? `${String(result.time.hour).padStart(2, "0")}:${String(result.time.minute).padStart(2, "0")}:${meridiemKey}`
-          : "";
-        const timeText = formatClockLabel(result.time, result.meridiem, result.timeRaw);
-        if (!valueSignature && !dateText && !timeText) {
-          setLiveReading(null);
-          return;
-        }
-
-        if (valueSignature) {
-          votesRef.current = pushVote(votesRef.current, {
-            signature: valueSignature,
-            confidence: result.valueConfidence,
-          });
-        }
-        if (dateText) {
-          dateVotesRef.current = pushVote(dateVotesRef.current, {
-            signature: dateText,
-            confidence: result.dateConfidence,
-          });
-        }
-        if (timeSignature) {
-          timeVotesRef.current = pushVote(timeVotesRef.current, {
-            signature: timeSignature,
-            confidence: result.timeConfidence,
-          });
-        }
-
-        const valueConsensus = valueSignature
-          ? consensusSignature(votesRef.current, 3, 55)
-          : null;
-        const dateConsensus = dateText
-          ? consensusSignature(dateVotesRef.current, 3, 35)
-          : null;
-        const timeConsensus =
-          timeSignature && meridiemKey !== ""
-            ? consensusSignature(timeVotesRef.current, 3, 35)
-            : null;
-        const valueConfident =
-          Boolean(valueSignature) &&
-          valueConsensus === valueSignature &&
-          result.valueConfidence >= 55;
-        const dateConfident =
-          Boolean(dateText) && dateConsensus === dateText && result.dateConfidence >= 35;
-        const timeConfident =
-          Boolean(timeSignature) &&
-          meridiemKey !== "" &&
-          timeConsensus === timeSignature &&
-          result.timeConfidence >= 35;
-        const allConfident = valueConfident && dateConfident && timeConfident;
-        const text = formatReadingLabel(
-          result.value,
-          result.special,
-          result.dateRaw,
-          result.timeRaw,
-          result.time,
-          result.meridiem,
-        );
-        setLiveReading({
-          signature: text,
-          text,
-          valueText,
-          dateText,
-          timeText,
-          valueConfident,
-          dateConfident,
-          timeConfident,
-          confidence: result.valueConfidence,
-          low: !allConfident,
+        reader.addDecoded({
+          result,
+          sharpness,
+          now: performance.now(),
+          kind,
+          fused,
         });
-        lowStreakRef.current = allConfident ? 0 : lowStreakRef.current + 1;
-        setShowTip(lowStreakRef.current >= 3);
-
-        if (!allConfident) return;
-        const combinedSignature = `${valueSignature}|${dateText}|${timeSignature}`;
-        if (
-          combinedSignature !== lastAutoSignatureRef.current &&
-          !autoCaptureBusyRef.current
-        ) {
-          autoCaptureBusyRef.current = true;
-          const currentCorners = detectedQuadRef.current;
-          try {
-            const captured = await captureFrameRef.current(true, currentCorners);
-            if (captured) lastAutoSignatureRef.current = combinedSignature;
-          } finally {
-            autoCaptureBusyRef.current = false;
-          }
-        }
+        const snapshot = reader.snapshot();
+        publish(snapshot);
+        if (!cancelled) void maybeAutoCapture(performance.now());
       } catch {
         // A single failed live read should not interrupt tracking.
       } finally {
@@ -654,7 +681,12 @@ export function MeterCamera({
       }
       context!.drawImage(video, 0, 0, width, height);
       const image = context!.getImageData(0, 0, width, height);
-      const wantDecode = !decoding && performance.now() - lastDecode >= 200;
+      const now = performance.now();
+      const decodeInterval = Math.max(180, decodeLatencyRef.current * 1.4);
+      const wantDecode =
+        !decoding &&
+        now - lastDecode >= decodeInterval &&
+        reader.snapshot().phase !== "done";
       if (!detectorRef.current) {
         detectorRef.current = new LcdWorkerClient();
         setDetectorLoading(true);
@@ -670,22 +702,49 @@ export function MeterCamera({
           setDetectedQuad(result.corners);
           setTrackingStatus("locked");
         } else {
+          if (detectedQuadRef.current) {
+            reader.reset(performance.now());
+            liveLogRef.current = { value: false, date: false };
+          }
           detectedQuadRef.current = null;
           setDetectedQuad(null);
           setTrackingStatus("searching");
           setLiveReading(null);
-          votesRef.current = [];
-          dateVotesRef.current = [];
-          timeVotesRef.current = [];
         }
-        if (wantDecode && result.warped) {
-          lastDecode = performance.now();
-          void decodeWarped(
-            result.warped.buffer,
-            result.warped.width,
-            result.warped.height,
-          );
+        if (wantDecode && result.warped && result.quality) {
+          const gate = reader.observeQuality(result.quality, decoding);
+          setLiveGuidance(gate.guidance);
+          setLiveQuality(gate.score);
+          if (gate.accept) {
+            const gray: GrayFrame = {
+              data: new Uint8Array(result.warped.buffer).slice(),
+              width: result.warped.width,
+              height: result.warped.height,
+            };
+            reader.addAcceptedWarp(gray, result.quality.sharpness, now);
+            lastDecode = now;
+            const snapshot = reader.snapshot();
+            if (snapshot.phase === "value") {
+              if (reader.wantsFusion(now)) {
+                const fused = reader.takeFusedFrame(now);
+                if (fused) void decodeFrame(fused.frame, fused.sharpness, "full", true);
+                else void decodeFrame(gray, result.quality.sharpness, "full", false);
+              } else {
+                void decodeFrame(gray, result.quality.sharpness, "full", false);
+              }
+            } else if (snapshot.phase === "datetime" && reader.wantsTopRow(now)) {
+              const top = reader.buildTopRow(gray);
+              if (top) void decodeFrame(top, result.quality.sharpness, "top-row", false);
+            }
+            lowStreakRef.current = 0;
+            setShowTip(false);
+          } else {
+            lastDecode = now;
+            lowStreakRef.current += 1;
+            setShowTip(lowStreakRef.current >= 10);
+          }
         }
+        void maybeAutoCapture(performance.now());
       } catch {
         if (!cancelled) {
           failed = true;
@@ -738,8 +797,7 @@ export function MeterCamera({
     setLiveReading(null);
     setShowTip(false);
     setTrackingStatus("searching");
-    votesRef.current = [];
-    lastAutoSignatureRef.current = null;
+    resetLiveReader();
     await detectorRef.current?.reset().catch(() => undefined);
   }
 
@@ -761,6 +819,23 @@ export function MeterCamera({
   const overlayQuad = manualOverride ? manualQuad : detectedQuad;
   const lockedTone =
     Boolean(liveReading && !liveReading.low && !manualOverride && detectedQuad);
+  const guidanceLabel = manualOverride
+    ? t("manualCropActive")
+    : trackingStatus !== "locked"
+      ? t("searchingScreen")
+      : liveGuidance === "hold-steady"
+        ? t("liveHoldSteady")
+        : liveGuidance === "move-closer"
+          ? t("liveMoveCloser")
+          : liveGuidance === "avoid-reflection"
+            ? t("liveAvoidReflection")
+            : liveGuidance === "reading"
+              ? t("liveReading")
+              : liveGuidance === "ready"
+                ? t("liveReady")
+                : t("screenLocked");
+  const guidanceReady = !manualOverride && trackingStatus === "locked" && liveGuidance === "ready";
+  const qualityBars = liveQuality >= 75 ? 3 : liveQuality >= 50 ? 2 : liveQuality >= 25 ? 1 : 0;
 
   return (
     <div className="space-y-3">
@@ -809,22 +884,36 @@ export function MeterCamera({
               <span
                 className={cn(
                   "rounded-full px-2.5 py-1 text-[9px] font-semibold backdrop-blur",
-                  lockedTone
+                  guidanceReady
                     ? "bg-emerald-500/85 text-white"
                     : "bg-amber-500/85 text-slate-950",
                 )}
               >
-                {manualOverride
-                  ? t("manualCropActive")
-                  : trackingStatus === "locked"
-                    ? t("screenLocked")
-                    : t("searchingScreen")}
+                {guidanceLabel}
               </span>
-              <span className="numeric rounded-full bg-black/55 px-2 py-1 text-[9px] text-white/80 backdrop-blur">
-                {detectorLoading
-                  ? t("preparingReader")
-                  : `${detectorFps} fps`}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="flex items-end gap-[2px] rounded-full bg-black/55 px-2 py-1.5 backdrop-blur"
+                  title={t("liveQuality")}
+                  aria-label={`${t("liveQuality")} ${liveQuality}%`}
+                >
+                  {[0, 1, 2].map((index) => (
+                    <span
+                      key={index}
+                      className={cn(
+                        "w-[3px] rounded-sm",
+                        index === 0 ? "h-1.5" : index === 1 ? "h-2.5" : "h-3.5",
+                        index < qualityBars ? "bg-emerald-400" : "bg-white/30",
+                      )}
+                    />
+                  ))}
+                </span>
+                <span className="numeric rounded-full bg-black/55 px-2 py-1 text-[9px] text-white/80 backdrop-blur">
+                  {detectorLoading
+                    ? t("preparingReader")
+                    : `${detectorFps} fps`}
+                </span>
+              </div>
             </div>
             {liveReading ? (
               <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center">

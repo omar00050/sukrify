@@ -47,6 +47,19 @@ export interface SevenSegmentDebug {
   lines?: DebugLine[];
 }
 
+export interface DigitLayoutEntry {
+  char: string;
+  confidence: number;
+  x: number;
+}
+
+export interface SevenSegmentDigitLayout {
+  value: DigitLayoutEntry[];
+  date: DigitLayoutEntry[];
+  time: DigitLayoutEntry[];
+  meridiem: "AM" | "PM" | null;
+}
+
 export interface SevenSegmentResult {
   ok: boolean;
   value: number | null;
@@ -61,6 +74,7 @@ export interface SevenSegmentResult {
   timeConfidence: number;
   meridiem: "AM" | "PM" | null;
   confidence: number;
+  digitLayout: SevenSegmentDigitLayout;
   debug: SevenSegmentDebug;
 }
 
@@ -804,6 +818,8 @@ interface SupplementaryFields {
   timeRaw: string;
   timeConfidence: number;
   meridiem: "AM" | "PM" | null;
+  dateDigits: DigitResult[];
+  timeDigits: DigitResult[];
   digits: DigitResult[];
   score: number;
 }
@@ -879,6 +895,8 @@ function findSupplementaryFields(
             timeRaw: "",
             timeConfidence: 0,
             meridiem: null,
+            dateDigits: group,
+            timeDigits: [],
             digits: group,
             score: confidence,
           });
@@ -899,6 +917,8 @@ function findSupplementaryFields(
             timeRaw: `${raw}${meridiem ? ` ${meridiem}` : ""}`,
             timeConfidence: confidence,
             meridiem,
+            dateDigits: [],
+            timeDigits: group,
             digits: group,
             score: confidence,
           });
@@ -919,6 +939,8 @@ function findSupplementaryFields(
     timeRaw: time?.timeRaw ?? "",
     timeConfidence: time?.timeConfidence ?? 0,
     meridiem: time?.meridiem ?? null,
+    dateDigits: date?.dateDigits ?? [],
+    timeDigits: time?.timeDigits ?? [],
     digits: [...(date?.digits ?? []), ...(time?.digits ?? [])],
     score: Math.min(date?.score ?? 0, time?.score ?? 0),
   };
@@ -947,6 +969,7 @@ export function decodeSevenSegment(
     timeConfidence: 0,
     meridiem: null,
     confidence: 0,
+    digitLayout: { value: [], date: [], time: [], meridiem: null },
     debug: emptyDebug,
   };
   if (width < 40 || height < 30 || data.length < width * height) return empty;
@@ -1040,6 +1063,12 @@ export function decodeSevenSegment(
         supplementary.dateConfidence || 0,
         supplementary.timeConfidence || 0,
       ),
+      digitLayout: {
+        value: [],
+        date: layoutEntries(supplementary.dateDigits, width),
+        time: layoutEntries(supplementary.timeDigits, width),
+        meridiem: supplementary.meridiem,
+      },
       debug: { binary: { width, height, data: binary }, boxes: [], lines: debugLines },
     };
   }
@@ -1134,6 +1163,12 @@ export function decodeSevenSegment(
     timeConfidence,
     meridiem,
     confidence,
+    digitLayout: {
+      value: layoutEntries(valueDigits, width),
+      date: layoutEntries(supplementary.dateDigits, width),
+      time: layoutEntries(supplementary.timeDigits, width),
+      meridiem,
+    },
     debug: {
       binary: { width, height, data: binary },
       boxes: debugBoxes,
@@ -1141,6 +1176,14 @@ export function decodeSevenSegment(
       lines: debugLines,
     },
   };
+}
+
+function layoutEntries(digits: DigitResult[], width: number): DigitLayoutEntry[] {
+  return digits.map((digit) => ({
+    char: digit.char,
+    confidence: digit.confidence,
+    x: (digit.box.x + digit.box.width / 2) / width,
+  }));
 }
 
 function valueConfidenceIsValid(

@@ -1,5 +1,5 @@
 import { inferMeterDate, parseMeterDate } from "@/lib/ocr/meter-parser";
-import type { AiDateParts, AiTimeParts } from "@/lib/ocr/ai/types";
+import type { AiDateParts, AiTimeParts, AiTraceEntry } from "@/lib/ocr/ai/types";
 
 export interface AiReadingPayload {
   value: number | null;
@@ -18,6 +18,7 @@ export interface AiResponse {
   paidAvailable: boolean;
   paidStatus: "available" | "disabled" | "limit";
   adminNotice?: string;
+  adminTrace?: AiTraceEntry[];
   error?: string;
 }
 

@@ -573,7 +573,14 @@
     "aiTryThis": "Try again with this photo",
     "aiTryAllConfirm": "Try AI for all",
     "aiFailed": "AI couldn't read this photo. You can enter the value manually.",
-    "aiOffline": "AI reading needs an internet connection."
+    "aiOffline": "AI reading needs an internet connection.",
+    "liveHoldSteady": "Hold steady",
+    "liveMoveCloser": "Move closer",
+    "liveAvoidReflection": "Avoid reflection",
+    "liveReading": "Reading…",
+    "liveReady": "Ready",
+    "liveQuality": "Frame quality",
+    "aiAdminTrace": "AI provider trace"
   },
   "Ocr": {
     "title": "Meter scan",

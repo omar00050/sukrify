@@ -36,7 +36,18 @@ export type AiFailureReason =
   | "no_value"
   | "no_models"
   | "network"
+  | "cancelled"
   | "unavailable";
+
+export interface AiTraceEntry {
+  provider: "openrouter" | "gemini" | "opencode";
+  model: string;
+  keyIndex?: number;
+  status: "succeeded" | "failed" | "cancelled" | "skipped";
+  reason?: AiFailureReason | string;
+  httpStatus?: number;
+  latencyMs?: number;
+}
 
 export interface AiAttempt {
   provider: "openrouter" | "gemini" | "opencode";
@@ -59,6 +70,7 @@ export interface AiProviderResult {
 export interface AiChainResult {
   reading: AiReading | null;
   attempts: AiAttempt[];
+  trace?: AiTraceEntry[];
   notice?: string;
   agreement?: AiAgreement | null;
   paidAvailable: boolean;

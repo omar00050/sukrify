@@ -142,6 +142,7 @@ export async function POST(request: Request) {
         paidAvailable,
         paidStatus: paid,
         adminNotice: user.isAdmin ? result.notice : undefined,
+        adminTrace: user.isAdmin ? result.trace : undefined,
       });
     }
 

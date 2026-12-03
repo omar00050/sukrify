@@ -57,7 +57,7 @@ function rankedModels(models: OpenRouterModel[]): OpenRouterModel[] {
   });
 }
 
-export async function getFreeVisionModels(apiKey: string): Promise<OpenRouterModel[]> {
+export async function getFreeVisionModels(apiKey: string, signal?: AbortSignal): Promise<OpenRouterModel[]> {
   const now = Date.now();
   if (cache && now - cache.fetchedAt < MODELS_TTL_MS) {
     return rankedModels(cache.models);
@@ -132,6 +132,7 @@ export async function tryOpenRouter({
   maxModels = MAX_MODELS,
   onlyModels,
   onAttempt,
+  signal,
 }: {
   apiKey: string;
   imageDataUrl: string;
@@ -141,6 +142,7 @@ export async function tryOpenRouter({
   maxModels?: number;
   onlyModels?: string[];
   onAttempt?: (attempt: AiAttempt) => void | Promise<void>;
+  signal?: AbortSignal;
 }): Promise<AiProviderResult> {
   const attempts: AiAttempt[] = [];
   const now = Date.now();
@@ -205,7 +207,9 @@ export async function tryOpenRouter({
             },
           ],
         }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
       });
       const latencyMs = Date.now() - started;
       if (!response.ok) {

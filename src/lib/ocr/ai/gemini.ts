@@ -62,6 +62,7 @@ export async function tryGemini({
   timeoutMs = TIMEOUT_MS,
   onlyModels,
   onAttempt,
+  signal,
 }: {
   apiKeys: string[];
   imageDataUrl: string;
@@ -69,6 +70,7 @@ export async function tryGemini({
   timeoutMs?: number;
   onlyModels?: string[];
   onAttempt?: (attempt: AiAttempt) => void | Promise<void>;
+  signal?: AbortSignal;
 }): Promise<AiProviderResult> {
   const keys = apiKeys.map((key) => key.trim()).filter(Boolean);
   const attempts: AiAttempt[] = [];
@@ -89,6 +91,9 @@ export async function tryGemini({
   for (const model of models) {
     for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
       const apiKey = keys[keyIndex]!;
+      if (signal?.aborted) {
+        return { reading: null, error: "cancelled", attempts, notice: undefined };
+      }
       if (isKeyAuthInvalid("gemini", keyIndex, apiKey)) {
         sawAuth = true;
         lastError = "auth";
@@ -123,7 +128,9 @@ export async function tryGemini({
                 responseMimeType: "application/json",
               },
             }),
-            signal: AbortSignal.timeout(timeoutMs),
+            signal: signal
+              ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+              : AbortSignal.timeout(timeoutMs),
           },
         );
         const latencyMs = Date.now() - started;

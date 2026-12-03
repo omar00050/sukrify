@@ -6,7 +6,7 @@ import {
   recordAiAttempt,
   reserveOpenCodeAttempt,
 } from "@/lib/ocr/ai/usage";
-import type { AiAttempt, AiChainResult, AiReading } from "@/lib/ocr/ai/types";
+import type { AiAttempt, AiChainResult, AiReading, AiTraceEntry } from "@/lib/ocr/ai/types";
 
 export type PaidStatus = "available" | "disabled" | "limit";
 
@@ -55,6 +55,7 @@ export async function runFreeChain({
 }: FreeChainOptions): Promise<{
   reading: AiReading | null;
   attempts: AiAttempt[];
+  trace: AiTraceEntry[];
   notice?: string;
   agreement: AiChainResult["agreement"];
 }> {
@@ -80,6 +81,7 @@ export async function runFreeChain({
   return {
     reading: result.reading,
     attempts,
+    trace: result.trace,
     notice: result.notice,
     agreement: result.agreement,
   };

@@ -22,7 +22,7 @@ sequenceDiagram
     C->>A: 800px JPEG + device hint
     A->>OR: Free vision models (15s each)
     A->>G: Free Gemini keys (15s each, failover)
-    A-->>C: Best reading + agreement
+    A-->>C: First valid reading + provider trace
   end
   C-->>U: Draft row, "AI assisted" / "Check value" / "Check date"
   U->>P: Tap "Try AI" after the retake hint
@@ -34,24 +34,20 @@ sequenceDiagram
 1. The camera or upload flow locates the LCD with OpenCV.js in a worker (contours, perspective warp), and tracks it between frames with optical flow.
 2. The seven-segment decoder runs in a second worker: integral-image thresholding, denoising, digit box projection, skew-aware segment sampling, and per-digit confidence.
 3. A hybrid extractor adds Tesseract (`ssd` + `eng` only) as a fallback and reconciles both results. HI/LO, date/time/AM-PM, and value sanity checks apply before a reading is accepted.
-4. Results below the confidence threshold, missing values, or missing times trigger the AI fallback (when online). The on-device value is passed as a `device` hint so the server can evaluate agreement.
+4. Results below the confidence threshold, missing values, dates, or times trigger the AI fallback (when online). The live reader also applies frame-quality gating, multi-frame fusion, and per-digit voting before anything is saved.
 
 ## Free AI step
 
 - Endpoint: `POST /api/ocr` with `mode: "free"`, authenticated, per-user and per-IP rate limited.
-- Image: downscaled client-side to at most 800px JPEG at quality 0.82. Full-resolution photos never leave the device.
-- Chain order: `src/lib/ocr/ai/model-ranking.json` defines `sourceOrder`; live OpenRouter free vision models and the configured Gemini models are appended. Each model gets its own request, with a **15s timeout**.
-- Stop conditions: the chain stops early when agreement becomes "high" or three candidates have been collected.
+- Image: only the LCD crop (with an 8% margin) is sent, downscaled client-side to at most 800px JPEG at quality 0.82. The original frame is used only when cropping was not possible. Full-resolution photos never leave the device.
+- Chain order: `src/lib/ocr/ai/model-ranking.json` defines the preferred provider order. OpenRouter free vision models and Gemini are grouped by provider.
+- **Hedging:** the first available provider starts immediately. If no valid reading arrives within **3.5s**, the next provider starts in parallel. The first validated answer wins and the other request is cancelled. The total budget is **15s**.
+- When OpenRouter is skipped (no key, blocked policy, daily limit, cooldown), Gemini starts immediately. Gemini tries `GEMINI_API_KEY`, `_1`, and `_2` in order.
+- **Admin trace:** the OCR response includes a per-attempt trace (provider, model, key index, attempted/skipped/cancelled, HTTP status, reason, latency) only for admins. Regular users see only generic messages and never provider/model names.
 
-### Agreement and confidence
+### Live confidence
 
-| Situation | Agreement | UI |
-| --- | --- | --- |
-| On-device + one AI agree, or two AIs agree | `high` | Value accepted, confidence raised to at least 0.9 |
-| At least two readable candidates disagree | `check` | Best value shown, row highlighted, confidence capped at 0.5 |
-| Only one readable candidate | `single` | Value shown for review |
-
-If candidates disagree, one more free model is used as a tie-breaker. The winning value is the one with the most supporting votes after completeness ranking.
+The live camera now votes per digit, weighted by frame sharpness and decoder confidence, after skipping blurry/moving/glare frames. The main value is locked first; date and time are then read from an upscaled top-row crop. Each field keeps its own confidence and is left empty until it is stable. The hedged AI step returns the first validated reading, and the date sanity check below still applies.
 
 ### Date sanity check
 
@@ -118,6 +114,7 @@ npm run ocr:ai-benchmark      # real photos through the provider chain
 npm run ocr:ai-benchmark -- --models-only
 npm run ocr:ai-benchmark -- --chain-only
 npm run ocr:ai-benchmark -- --write-ranking
+npm run ocr:live-shake        # offline shake/blur/glare regression with before/after metrics
 ```
 
 The benchmark runs the same provider modules as the app in a Node bundle, uses `OPENROUTER_BENCHMARK_API_KEY` when set, tries all configured Gemini keys, and can write a new model ranking.

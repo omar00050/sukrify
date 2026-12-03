@@ -1,5 +1,13 @@
 import type { Quad } from "@/lib/ocr/geometry";
 
+export interface LcdFrameQuality {
+  sharpness: number;
+  glare: number;
+  motionPx: number;
+  motion: number;
+  coverage: number;
+}
+
 export interface LcdTrackResult {
   corners: Quad | null;
   status: "locked" | "searching";
@@ -7,6 +15,7 @@ export interface LcdTrackResult {
   fps: number;
   processingMs: number;
   warped: { buffer: ArrayBuffer; width: number; height: number } | null;
+  quality: LcdFrameQuality;
 }
 
 export interface LcdWarpResult {

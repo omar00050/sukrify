@@ -1,6 +1,12 @@
 import { getFreeVisionModels, getRankingSourceOrder, tryOpenRouter } from "@/lib/ocr/ai/openrouter";
 import { GEMINI_MODELS, tryGemini } from "@/lib/ocr/ai/gemini";
-import type { AiAgreement, AiAttempt, AiReading } from "@/lib/ocr/ai/types";
+import type {
+  AiAgreement,
+  AiAttempt,
+  AiFailureReason,
+  AiReading,
+  AiTraceEntry,
+} from "@/lib/ocr/ai/types";
 
 export interface FreeDeviceHint {
   value: number | null;
@@ -8,11 +14,11 @@ export interface FreeDeviceHint {
   confidence?: number | null;
 }
 
-
 export interface FreeReadingResult {
   reading: AiReading | null;
   agreement: AiAgreement | null;
   attempts: AiAttempt[];
+  trace: AiTraceEntry[];
   notice?: string;
 }
 
@@ -22,6 +28,19 @@ interface Candidate {
 }
 
 const MAX_CANDIDATES = 3;
+const FREE_TIMEOUT_MS = 15_000;
+const HEDGE_DELAY_MS = 3_500;
+const TOTAL_BUDGET_MS = 15_000;
+
+type FreeProvider = "openrouter" | "gemini";
+
+interface GroupOutcome {
+  provider: FreeProvider;
+  reading: AiReading | null;
+  error: AiFailureReason;
+  notice?: string;
+  skipped?: string;
+}
 
 export function readingKey(reading: { value: number | null; special: string | null }): string | null {
   if (reading.special) return reading.special;
@@ -55,11 +74,7 @@ export function agreementState(
 }
 
 function completeness(reading: AiReading): number {
-  return (
-    reading.confidence +
-    (reading.date ? 0.03 : 0) +
-    (reading.time ? 0.03 : 0)
-  );
+  return reading.confidence + (reading.date ? 0.03 : 0) + (reading.time ? 0.03 : 0);
 }
 
 export function finalizeFreeReading(
@@ -116,15 +131,22 @@ export function finalizeFreeReading(
   return { reading: best.reading, agreement };
 }
 
+function providerOf(entry: string): string {
+  return entry.slice(0, entry.indexOf(":"));
+}
+
+function modelOf(entry: string): string {
+  const separator = entry.indexOf(":");
+  return separator < 0 ? "" : entry.slice(separator + 1);
+}
+
 export async function collectFreeReading({
   openRouterKey,
   geminiKeys,
   imageDataUrl,
   dateFormat = "MD",
   appUrl,
-  device,
   onAttempt,
-  maxCandidates = MAX_CANDIDATES,
 }: {
   openRouterKey: string;
   geminiKeys: string[];
@@ -135,104 +157,260 @@ export async function collectFreeReading({
   onAttempt?: (attempt: AiAttempt) => void | Promise<void>;
   maxCandidates?: number;
 }): Promise<FreeReadingResult> {
-  const candidateKeys = geminiKeys.map((key) => key.trim()).filter(Boolean);
-  const candidates: Candidate[] = [];
+  const startedAt = Date.now();
   const attempts: AiAttempt[] = [];
+  const trace: AiTraceEntry[] = [];
+  const candidateKeys = geminiKeys.map((key) => key.trim()).filter(Boolean);
+  const available: Record<FreeProvider, boolean> = {
+    openrouter: Boolean(openRouterKey),
+    gemini: candidateKeys.length > 0,
+  };
   let notice: string | undefined;
+
   const log = async (attempt: AiAttempt) => {
     attempts.push(attempt);
+    trace.push({
+      provider: attempt.provider,
+      model: attempt.model,
+      keyIndex: attempt.keyIndex,
+      status: attempt.success
+        ? "succeeded"
+        : attempt.reason === "cancelled"
+          ? "cancelled"
+          : "failed",
+      reason: attempt.reason,
+      httpStatus: attempt.status,
+      latencyMs: Math.round(attempt.latencyMs),
+    });
     await onAttempt?.(attempt);
   };
-  const settled = () => {
-    const agreement = agreementState(device, candidates);
-    return agreement === "high" || candidates.length >= maxCandidates;
-  };
 
-  let models: Awaited<ReturnType<typeof getFreeVisionModels>> = [];
-  if (openRouterKey) {
+  if (!available.openrouter && !available.gemini) {
+    trace.push(
+      { provider: "openrouter", model: "", status: "skipped", reason: "no_key" },
+      { provider: "gemini", model: "", status: "skipped", reason: "no_key" },
+    );
+    return {
+      reading: null,
+      agreement: null,
+      attempts,
+      trace,
+      notice: "No free AI provider keys are configured.",
+    };
+  }
+
+  const runOpenRouter = async (signal: AbortSignal): Promise<GroupOutcome> => {
+    if (!openRouterKey) {
+      return { provider: "openrouter", reading: null, error: "unavailable", skipped: "no_key" };
+    }
+    const startCount = attempts.length;
+    const sources: string[] = [];
+    const seen = new Set<string>();
+    for (const entry of getRankingSourceOrder()) {
+      const provider = providerOf(entry);
+      const id = modelOf(entry);
+      if (provider !== "openrouter" || !id || seen.has(id)) continue;
+      sources.push(id);
+      seen.add(id);
+    }
     try {
-      models = await getFreeVisionModels(openRouterKey);
+      const models = await getFreeVisionModels(openRouterKey, signal);
+      for (const model of models) {
+        if (seen.has(model.id)) continue;
+        sources.push(model.id);
+        seen.add(model.id);
+      }
     } catch {
-      await log({
-        provider: "openrouter",
-        model: "__models__",
-        latencyMs: 0,
-        success: false,
-        reason: "network",
-      });
+      if (signal.aborted) {
+        return { provider: "openrouter", reading: null, error: "cancelled" };
+      }
     }
-  }
-  const geminiIds = new Set(candidateKeys.length ? GEMINI_MODELS : []);
-  const sources: Array<{ provider: "openrouter" | "gemini"; id: string }> = [];
-  const seen = new Set<string>();
-  for (const entry of getRankingSourceOrder()) {
-    const separator = entry.indexOf(":");
-    if (separator < 0) continue;
-    const provider = entry.slice(0, separator);
-    const id = entry.slice(separator + 1);
-    const key = `${provider}:${id}`;
-    if (seen.has(key)) continue;
-    if (provider === "openrouter" && openRouterKey) {
-      sources.push({ provider, id });
-      seen.add(key);
-    } else if (provider === "gemini" && geminiIds.has(id)) {
-      sources.push({ provider, id });
-      seen.add(key);
+    if (sources.length === 0) {
+      return { provider: "openrouter", reading: null, error: "no_models", skipped: "no_models" };
     }
-  }
-  for (const model of models) {
-    const key = `openrouter:${model.id}`;
-    if (!seen.has(key)) {
-      sources.push({ provider: "openrouter", id: model.id });
-      seen.add(key);
-    }
-  }
-  for (const model of candidateKeys.length ? GEMINI_MODELS : []) {
-    const key = `gemini:${model}`;
-    if (!seen.has(key)) {
-      sources.push({ provider: "gemini", id: model });
-      seen.add(key);
-    }
-  }
 
-  let openRouterBlocked = false;
-  for (const source of sources) {
-    if (settled()) break;
-    if (source.provider === "openrouter") {
-      if (openRouterBlocked || !openRouterKey) continue;
-      if (attempts.some((attempt) => attempt.model === source.id && attempt.success)) continue;
+    let lastError: AiFailureReason = "unavailable";
+    let groupNotice: string | undefined;
+    for (const id of sources) {
+      if (signal.aborted) {
+        return { provider: "openrouter", reading: null, error: "cancelled", notice: groupNotice };
+      }
+      const remaining = TOTAL_BUDGET_MS - (Date.now() - startedAt);
+      if (remaining <= 500) break;
       const result = await tryOpenRouter({
         apiKey: openRouterKey,
         imageDataUrl,
         dateFormat,
         appUrl,
-        onlyModels: [source.id],
+        onlyModels: [id],
         maxModels: 1,
+        timeoutMs: Math.min(FREE_TIMEOUT_MS, remaining),
         onAttempt: log,
+        signal,
       });
       if (result.notice) {
-        notice = result.notice;
-        openRouterBlocked = true;
-        continue;
+        groupNotice = result.notice;
+        break;
       }
       if (result.reading) {
-        candidates.push({ reading: result.reading, model: source.id });
+        return {
+          provider: "openrouter",
+          reading: result.reading,
+          error: "unavailable",
+          notice: groupNotice,
+        };
       }
-      continue;
+      lastError = result.error ?? "unavailable";
+      if (lastError === "cancelled") {
+        return { provider: "openrouter", reading: null, error: "cancelled", notice: groupNotice };
+      }
     }
+    return {
+      provider: "openrouter",
+      reading: null,
+      error: lastError,
+      notice: groupNotice,
+      skipped: attempts.length === startCount ? "cooldown" : undefined,
+    };
+  };
+
+  const runGemini = async (signal: AbortSignal): Promise<GroupOutcome> => {
+    if (candidateKeys.length === 0) {
+      return { provider: "gemini", reading: null, error: "unavailable", skipped: "no_key" };
+    }
+    const startCount = attempts.length;
+    const remaining = Math.max(500, TOTAL_BUDGET_MS - (Date.now() - startedAt));
     const result = await tryGemini({
       apiKeys: candidateKeys,
       imageDataUrl,
       dateFormat,
-      onlyModels: [source.id],
+      onlyModels: GEMINI_MODELS,
+      timeoutMs: Math.min(FREE_TIMEOUT_MS, remaining),
       onAttempt: log,
+      signal,
     });
-    if (result.notice && !notice) notice = result.notice;
-    if (result.reading) {
-      candidates.push({ reading: result.reading, model: source.id });
-    }
-  }
+    return {
+      provider: "gemini",
+      reading: result.reading,
+      error: result.error ?? "unavailable",
+      notice: result.notice,
+      skipped:
+        !result.reading && attempts.length === startCount && result.error !== "cancelled"
+          ? "cooldown"
+          : undefined,
+    };
+  };
 
-  const final = finalizeFreeReading(device, candidates);
-  return { ...final, attempts, notice };
+  const primary: FreeProvider = (() => {
+    const ranked = getRankingSourceOrder()
+      .map(providerOf)
+      .find(
+        (provider) =>
+          (provider === "openrouter" && available.openrouter) ||
+          (provider === "gemini" && available.gemini),
+      );
+    if (ranked === "gemini") return "gemini";
+    if (ranked === "openrouter") return "openrouter";
+    return available.openrouter ? "openrouter" : "gemini";
+  })();
+  const secondary: FreeProvider = primary === "openrouter" ? "gemini" : "openrouter";
+
+  return await new Promise<FreeReadingResult>((resolve) => {
+    const controllers: Record<FreeProvider, AbortController> = {
+      openrouter: new AbortController(),
+      gemini: new AbortController(),
+    };
+    const started = new Set<FreeProvider>();
+    const recordedSkips = new Set<FreeProvider>();
+    const outcomes: GroupOutcome[] = [];
+    let finished = false;
+    let chosen: AiReading | null = null;
+    let lastError: AiFailureReason = "unavailable";
+    let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const recordSkip = (provider: FreeProvider, reason: string) => {
+      if (recordedSkips.has(provider)) return;
+      recordedSkips.add(provider);
+      trace.push({
+        provider,
+        model: provider === "gemini" ? (GEMINI_MODELS[0] ?? "") : "",
+        status: "skipped",
+        reason,
+      });
+    };
+
+    const finalize = () => {
+      if (finished) return;
+      finished = true;
+      if (hedgeTimer) clearTimeout(hedgeTimer);
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      controllers.openrouter.abort();
+      controllers.gemini.abort();
+      for (const provider of ["openrouter", "gemini"] as const) {
+        if (!started.has(provider) && !recordedSkips.has(provider)) {
+          recordSkip(provider, available[provider] ? "not_started" : "no_key");
+        }
+      }
+      const finalNotice = outcomes.map((outcome) => outcome.notice).find(Boolean) ?? notice;
+      resolve({
+        reading: chosen,
+        agreement: chosen ? "single" : null,
+        attempts,
+        trace,
+        notice:
+          finalNotice ??
+          (chosen
+            ? undefined
+            : `Free AI could not read this image in time (${lastError}).`),
+      });
+    };
+
+    const startGroup = (provider: FreeProvider) => {
+      if (finished || started.has(provider)) return;
+      if (!available[provider]) {
+        recordSkip(provider, "no_key");
+        if (started.size === 0) startGroup(secondary);
+        return;
+      }
+      started.add(provider);
+      const runner = provider === "openrouter" ? runOpenRouter : runGemini;
+      void runner(controllers[provider].signal)
+        .then((outcome) => {
+          outcomes.push(outcome);
+          if (outcome.notice) notice = outcome.notice;
+          if (outcome.skipped) recordSkip(provider, outcome.skipped);
+          if (outcome.reading) {
+            chosen = outcome.reading;
+            finalize();
+            return;
+          }
+          lastError = outcome.error;
+          const other = provider === "openrouter" ? "gemini" : "openrouter";
+          if (!finished && !started.has(other)) {
+            if (available[other]) startGroup(other);
+            else {
+              recordSkip(other, "no_key");
+              finalize();
+            }
+          } else if (!finished && started.size > 0 && outcomes.length >= started.size) {
+            finalize();
+          }
+        })
+        .catch(() => {
+          lastError = "network";
+          if (!finished) finalize();
+        });
+    };
+
+    hedgeTimer = setTimeout(() => {
+      if (!finished && !started.has(secondary)) startGroup(secondary);
+    }, HEDGE_DELAY_MS);
+    deadlineTimer = setTimeout(() => {
+      if (!finished && !chosen) lastError = "timeout";
+      finalize();
+    }, TOTAL_BUDGET_MS);
+
+    startGroup(primary);
+  });
 }

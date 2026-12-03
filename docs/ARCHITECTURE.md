@@ -34,6 +34,7 @@ flowchart LR
 
 - `server.ts` wraps the Next.js handler with an HTTP server and attaches Socket.io on the same port.
 - The browser talks to the app over normal HTTP; realtime uses a single WebSocket namespace with per-patient rooms.
+- The live camera keeps detection in the OpenCV worker and decoding in the seven-segment worker. It gates frames on sharpness, motion, and glare, fuses the sharpest aligned warps, votes per digit, locks the value, then reads the top row for date/time.
 - SQLite is a single file (`prisma/sokra.db` in development, `/var/lib/sokra/sokra.db` in the example deployment). The database file name intentionally stays `sokra.db`; only product-facing names were rebranded.
 - Provider state (cooldowns, limits) lives in the same database, so limits survive restarts without storing any key material.
 

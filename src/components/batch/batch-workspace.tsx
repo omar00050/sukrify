@@ -30,6 +30,7 @@ import {
   type AiResponse,
 } from "@/lib/ocr/ai-client";
 import { evaluateAiDateCheck } from "@/lib/ocr/ai-date-check";
+import type { AiTraceEntry } from "@/lib/ocr/ai/types";
 import { parseZonedDateTimeLocal } from "@/lib/timezone";
 import {
   draftCandidate,
@@ -76,6 +77,19 @@ function extractionNeedsAi(extraction: ReadingExtraction): boolean {
     extraction.fields.time.confidence < 55 ||
     extraction.warnings.includes("time_without_meridiem")
   );
+}
+
+function formatAiTrace(trace: AiTraceEntry[]): string {
+  return trace
+    .map((entry) => {
+      const model = entry.model ? ` · ${entry.model}` : "";
+      const key = entry.keyIndex != null ? ` · key ${entry.keyIndex}` : "";
+      const status = entry.httpStatus ? `${entry.status} HTTP ${entry.httpStatus}` : entry.status;
+      const reason = entry.reason ? ` · ${entry.reason}` : "";
+      const latency = entry.latencyMs != null ? ` · ${entry.latencyMs} ms` : "";
+      return `${entry.provider}${model}${key} · ${status}${reason}${latency}`;
+    })
+    .join("\n");
 }
 
 function isAmbiguousMeridiem(measuredAt: string | null, warnings: OcrWarning[]): boolean {

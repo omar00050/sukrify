@@ -1,0 +1,453 @@
+import fs from "node:fs";
+import path from "node:path";
+import { performance } from "node:perf_hooks";
+import sharp from "sharp";
+import { decodeSevenSegment, type SevenSegmentResult } from "@/lib/ocr/seven-segment/decoder";
+import { parseMeterTime } from "@/lib/ocr/meter-parser";
+import { measureWarpQuality, type FrameQualityMetrics } from "@/lib/ocr/live/quality";
+import { LiveReader } from "@/lib/ocr/live/reader";
+import type { GrayFrame } from "@/lib/ocr/live/fusion";
+
+const ROOT = process.cwd();
+const FIXTURE_DIR = path.join(ROOT, "tests/fixtures/meter");
+const FRAMES = 12;
+const FRAME_INTERVAL_MS = 200;
+const SEED = 20261203;
+const VERBOSE = process.argv.includes("--verbose");
+
+interface Label {
+  file: string;
+  value: number | null;
+  special: "HI" | "LO" | null;
+  date: string;
+  time: string;
+}
+
+interface ShakeParameters {
+  angle: number;
+  scale: number;
+  dx: number;
+  dy: number;
+  blurPx: number;
+  blurAngle: number;
+  noise: number;
+  glareX: number;
+  glareY: number;
+  glareRadius: number;
+  glareStrength: number;
+}
+
+interface Frame {
+  gray: GrayFrame;
+  quality: FrameQualityMetrics;
+  shake: ShakeParameters;
+}
+
+function seeded(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function gaussian(random: () => number): number {
+  const u = Math.max(1e-9, random());
+  const v = random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function clamp(value: number): number {
+  return Math.min(255, Math.max(0, value));
+}
+
+function sampleBilinear(frame: GrayFrame, x: number, y: number): number {
+  const clampedX = Math.min(frame.width - 1, Math.max(0, x));
+  const clampedY = Math.min(frame.height - 1, Math.max(0, y));
+  const x0 = Math.floor(clampedX);
+  const y0 = Math.floor(clampedY);
+  const x1 = Math.min(frame.width - 1, x0 + 1);
+  const y1 = Math.min(frame.height - 1, y0 + 1);
+  const fx = clampedX - x0;
+  const fy = clampedY - y0;
+  const top = frame.data[y0 * frame.width + x0]! * (1 - fx) + frame.data[y0 * frame.width + x1]! * fx;
+  const bottom = frame.data[y1 * frame.width + x0]! * (1 - fx) + frame.data[y1 * frame.width + x1]! * fx;
+  return top * (1 - fy) + bottom * fy;
+}
+
+function applyShake(frame: GrayFrame, shake: ShakeParameters, random: () => number): GrayFrame {
+  const output = new Uint8Array(frame.width * frame.height);
+  const cos = Math.cos(shake.angle);
+  const sin = Math.sin(shake.angle);
+  const centerX = frame.width / 2;
+  const centerY = frame.height / 2;
+  const blurX = Math.cos(shake.blurAngle);
+  const blurY = Math.sin(shake.blurAngle);
+  const blurSamples = 5;
+  for (let y = 0; y < frame.height; y += 1) {
+    for (let x = 0; x < frame.width; x += 1) {
+      const localX = x - centerX - shake.dx;
+      const localY = y - centerY - shake.dy;
+      const sourceX = (localX * cos + localY * sin) / shake.scale + centerX;
+      const sourceY = (-localX * sin + localY * cos) / shake.scale + centerY;
+      let sum = 0;
+      for (let index = 0; index < blurSamples; index += 1) {
+        const offset = (index - (blurSamples - 1) / 2) * (shake.blurPx / blurSamples);
+        sum += sampleBilinear(frame, sourceX + blurX * offset, sourceY + blurY * offset);
+      }
+      let value = sum / blurSamples + gaussian(random) * shake.noise;
+      const dx = (x - shake.glareX) / shake.glareRadius;
+      const dy = (y - shake.glareY) / shake.glareRadius;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      if (distance < 1) {
+        value += shake.glareStrength * 255 * (1 - distance) ** 2;
+      }
+      output[y * frame.width + x] = clamp(value);
+    }
+  }
+  return { data: output, width: frame.width, height: frame.height };
+}
+
+function parseLabel(file: string): Label | null {
+  const match = file.match(/^(.+)_(\d{2})-(\d{2})_(\d{2})-(\d{2})(AM|PM)\.(png|jpe?g)$/i);
+  if (!match) return null;
+  const [, valueText, month, day, hour, minute, meridiem] = match;
+  const special = valueText === "HI" || valueText === "LO" ? valueText : null;
+  return {
+    file,
+    value: special ? null : Number(valueText),
+    special,
+    date: `${month}-${day}`,
+    time: `${hour}:${minute} ${meridiem!.toUpperCase()}`,
+  };
+}
+
+async function loadGray(file: string): Promise<GrayFrame> {
+  const { data, info } = await sharp(path.join(FIXTURE_DIR, file))
+    .removeAlpha()
+    .grayscale()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  return { data: new Uint8Array(data), width: info.width, height: info.height };
+}
+
+function makeFrames(base: GrayFrame, seed: number): Frame[] {
+  const random = seeded(seed);
+  const frames: Frame[] = [];
+  for (let index = 0; index < FRAMES; index += 1) {
+    const shake: ShakeParameters = {
+      angle: ((random() * 2 - 1) * 1.8 * Math.PI) / 180,
+      scale: 0.985 + random() * 0.03,
+      dx: (random() * 2 - 1) * base.width * 0.006,
+      dy: (random() * 2 - 1) * base.height * 0.004,
+      blurPx: 2 + random() * 3.5,
+      blurAngle: random() * Math.PI * 2,
+      noise: 5 + random() * 8,
+      glareX: base.width * (0.2 + random() * 0.6),
+      glareY: base.height * (0.1 + random() * 0.35),
+      glareRadius: base.width * (0.16 + random() * 0.12),
+      glareStrength: random() < 0.6 ? 0.12 + random() * 0.3 : 0,
+    };
+    const gray = applyShake(base, shake, random);
+    const measured = measureWarpQuality(gray.data, gray.width, gray.height);
+    const motionPx = Math.hypot(shake.dx, shake.dy) + shake.blurPx / 2;
+    frames.push({
+      gray,
+      shake,
+      quality: {
+        sharpness: measured.sharpness,
+        glare: measured.glare,
+        motionPx,
+        motion: motionPx / Math.max(1, Math.min(base.width, base.height)),
+        coverage: 1,
+      },
+    });
+  }
+  return frames;
+}
+
+function normalizeTime(value: string): { minutes: number; meridiem: "AM" | "PM" | null } | null {
+  const parsed = parseMeterTime(value);
+  if (!parsed) return null;
+  return {
+    minutes: parsed.hour * 60 + parsed.minute,
+    meridiem: value.match(/(AM|PM)/i)?.[1]?.toUpperCase() as "AM" | "PM" | null,
+  };
+}
+
+interface FieldResult {
+  locked: boolean;
+  correct: boolean;
+  ms: number | null;
+}
+
+interface PipelineResult {
+  value: FieldResult;
+  date: FieldResult;
+  time: FieldResult;
+  ampm: FieldResult;
+}
+
+function evaluate(
+  label: Label,
+  fields: {
+    value: { raw: string; locked: boolean; ms: number | null };
+    date: { raw: string; locked: boolean; ms: number | null };
+    time: { raw: string; locked: boolean; ms: number | null; meridiem: "AM" | "PM" | null };
+  },
+): PipelineResult {
+  const valueRaw = fields.value.raw.toUpperCase();
+  const valueCorrect = label.special
+    ? fields.value.locked && valueRaw === label.special
+    : fields.value.locked && Number(fields.value.raw) === label.value;
+  const dateCorrect =
+    fields.date.locked &&
+    /^\d{4}$/.test(fields.date.raw) &&
+    `${fields.date.raw.slice(0, 2)}-${fields.date.raw.slice(2)}` === label.date;
+  const time = normalizeTime(
+    `${fields.time.raw}${fields.time.meridiem ? ` ${fields.time.meridiem}` : ""}`,
+  );
+  const expected = normalizeTime(label.time);
+  const timeCorrect =
+    fields.time.locked && Boolean(time && expected && time.minutes === expected.minutes);
+  const ampmCorrect =
+    fields.time.locked &&
+    Boolean(
+      time?.meridiem &&
+        expected?.meridiem &&
+        time.meridiem === expected.meridiem,
+    );
+  return {
+    value: { locked: fields.value.locked, correct: valueCorrect, ms: fields.value.ms },
+    date: { locked: fields.date.locked, correct: dateCorrect, ms: fields.date.ms },
+    time: { locked: fields.time.locked, correct: timeCorrect, ms: fields.time.ms },
+    ampm: { locked: fields.time.locked, correct: ampmCorrect, ms: fields.time.ms },
+  };
+}
+
+function voteInto(map: Map<string, number[]>, key: string, frameIndex: number) {
+  const list = map.get(key) ?? [];
+  list.push(frameIndex);
+  while (list.length > 6) list.shift();
+  map.set(key, list);
+}
+
+function consensus(map: Map<string, number[]>, frameIndex: number): string | null {
+  for (const [key, frames] of map) {
+    if (frames.filter((index) => frameIndex - index < 6).length >= 3) return key;
+  }
+  return null;
+}
+
+function runBaseline(frames: Frame[], label: Label): PipelineResult {
+  const valueVotes = new Map<string, number[]>();
+  const dateVotes = new Map<string, number[]>();
+  const timeVotes = new Map<string, number[]>();
+  let valueLock: { raw: string; ms: number } | null = null;
+  let dateLock: { raw: string; ms: number } | null = null;
+  let timeLock: { raw: string; ms: number; meridiem: "AM" | "PM" | null } | null = null;
+  let elapsed = 0;
+  const results: SevenSegmentResult[] = [];
+
+  for (let index = 0; index < frames.length; index += 1) {
+    const started = performance.now();
+    const result = decodeSevenSegment(frames[index]!.gray, { dateFormat: "MD" });
+    elapsed += FRAME_INTERVAL_MS + (performance.now() - started);
+    results.push(result);
+    const valueKey = result.special ?? (result.value != null ? String(result.value) : "");
+    if (valueKey && result.valueConfidence >= 55) {
+      voteInto(valueVotes, valueKey, index);
+      if (!valueLock) {
+        const winner = consensus(valueVotes, index);
+        if (winner) valueLock = { raw: winner, ms: Math.round(elapsed) };
+      }
+    }
+    const dateKey = result.date
+      ? `${String(result.date.month).padStart(2, "0")}-${String(result.date.day).padStart(2, "0")}`
+      : "";
+    if (dateKey && result.dateConfidence >= 35) {
+      voteInto(dateVotes, dateKey, index);
+      if (!dateLock) {
+        const winner = consensus(dateVotes, index);
+        if (winner) dateLock = { raw: winner, ms: Math.round(elapsed) };
+      }
+    }
+    const meridiem = result.meridiem;
+    const timeKey =
+      result.time && meridiem
+        ? `${String(result.time.hour).padStart(2, "0")}:${String(result.time.minute).padStart(2, "0")} ${meridiem}`
+        : "";
+    if (timeKey && result.timeConfidence >= 35) {
+      voteInto(timeVotes, timeKey, index);
+      if (!timeLock) {
+        const winner = consensus(timeVotes, index);
+        if (winner) {
+          const match = winner.match(/(\d{2}):(\d{2}) (AM|PM)/);
+          timeLock = {
+            raw: `${match?.[1] ?? "00"}${match?.[2] ?? "00"}`,
+            ms: Math.round(elapsed),
+            meridiem: (match?.[3] as "AM" | "PM") ?? null,
+          };
+        }
+      }
+    }
+    if (valueLock && dateLock && timeLock) break;
+  }
+
+  return evaluate(label, {
+    value: { raw: valueLock?.raw ?? "", locked: Boolean(valueLock), ms: valueLock?.ms ?? null },
+    date: { raw: dateLock?.raw.replace("-", "") ?? "", locked: Boolean(dateLock), ms: dateLock?.ms ?? null },
+    time: {
+      raw: timeLock?.raw ?? "",
+      locked: Boolean(timeLock),
+      ms: timeLock?.ms ?? null,
+      meridiem: timeLock?.meridiem ?? null,
+    },
+  });
+}
+
+function runNew(frames: Frame[], label: Label): PipelineResult {
+  const reader = new LiveReader();
+  reader.reset(0);
+  let elapsed = 0;
+  for (let index = 0; index < frames.length; index += 1) {
+    const frame = frames[index]!;
+    const gate = reader.observeQuality(frame.quality);
+    elapsed += FRAME_INTERVAL_MS;
+    if (!gate.accept) continue;
+    const phase = reader.snapshot().phase;
+    if (VERBOSE) {
+      console.log(
+        `  frame ${index} gate=${gate.accept ? "ok" : "skip"} ${gate.guidance} sharp=${frame.quality.sharpness} glare=${frame.quality.glare.toFixed(3)} motion=${frame.quality.motion.toFixed(4)} phase=${phase}`,
+      );
+    }
+    if (phase === "value") {
+      const started = performance.now();
+      const result = decodeSevenSegment(frame.gray, { dateFormat: "MD" });
+      elapsed += performance.now() - started;
+      reader.addAcceptedWarp(frame.gray, frame.quality.sharpness, elapsed);
+      reader.addDecoded({
+        result,
+        sharpness: frame.quality.sharpness,
+        now: elapsed,
+        kind: "full",
+      });
+      if (reader.wantsFusion(elapsed)) {
+        const fused = reader.takeFusedFrame(elapsed);
+        if (fused) {
+          const fusionStarted = performance.now();
+          const fusedResult = decodeSevenSegment(fused.frame, { dateFormat: "MD" });
+          elapsed += performance.now() - fusionStarted;
+          reader.addDecoded({
+            result: fusedResult,
+            sharpness: fused.sharpness,
+            now: elapsed,
+            kind: "full",
+            fused: true,
+          });
+        }
+      }
+    }
+    if (reader.snapshot().phase === "datetime" && reader.wantsTopRow(elapsed)) {
+      const top = reader.buildTopRow(frame.gray);
+      if (top) {
+        const started = performance.now();
+        const result = decodeSevenSegment(top, { dateFormat: "MD", topRowOnly: true });
+        elapsed += performance.now() - started;
+        reader.addDecoded({
+          result,
+          sharpness: frame.quality.sharpness,
+          now: elapsed,
+          kind: "top-row",
+        });
+      }
+    }
+    const snapshot = reader.snapshot();
+    if (VERBOSE) {
+      console.log(
+        `    -> value=${snapshot.value.raw}:${snapshot.value.locked} date=${snapshot.date.raw}:${snapshot.date.locked}:${snapshot.date.confidence} time=${snapshot.time.raw}:${snapshot.time.locked}:${snapshot.time.confidence} ${snapshot.time.meridiem ?? ""}`,
+      );
+    }
+    if (snapshot.value.locked && snapshot.date.locked && snapshot.time.locked) break;
+  }
+
+  const snapshot = reader.snapshot();
+  return evaluate(label, {
+    value: {
+      raw: snapshot.value.raw,
+      locked: snapshot.value.locked,
+      ms: snapshot.valueLockedInMs,
+    },
+    date: { raw: snapshot.date.raw, locked: snapshot.date.locked, ms: snapshot.dateLockedInMs },
+    time: {
+      raw: snapshot.time.raw,
+      locked: snapshot.time.locked,
+      ms: snapshot.timeLockedInMs,
+      meridiem: snapshot.time.meridiem,
+    },
+  });
+}
+
+function summarize(results: Array<{ label: Label; result: PipelineResult }>, field: keyof PipelineResult) {
+  const applicable = results;
+  const correct = applicable.filter((entry) => entry.result[field].correct).length;
+  const locked = applicable.filter((entry) => entry.result[field].locked);
+  const times = locked
+    .map((entry) => entry.result[field].ms)
+    .filter((value): value is number => value != null);
+  const average = times.length
+    ? Math.round(times.reduce((sum, value) => sum + value, 0) / times.length)
+    : 0;
+  const max = times.length ? Math.max(...times) : 0;
+  return `${correct}/${applicable.length} (locked ${locked.length}, avg ${average} ms, max ${max} ms)`;
+}
+
+async function main() {
+  const files = fs
+    .readdirSync(FIXTURE_DIR)
+    .filter((file) => /\.(png|jpe?g)$/i.test(file));
+  const labels = files
+    .map(parseLabel)
+    .filter((label): label is Label => Boolean(label));
+  if (labels.length === 0) throw new Error("No labeled fixtures found");
+
+  const entries: Array<{ label: Label; baseline: PipelineResult; next: PipelineResult }> = [];
+  for (const [index, label] of labels.entries()) {
+    const base = await loadGray(label.file);
+    const frames = makeFrames(base, SEED + index * 17);
+    const baseline = runBaseline(frames, label);
+    const next = runNew(frames, label);
+    entries.push({ label, baseline, next });
+    if (VERBOSE) {
+      console.log(label.file);
+      console.log("  before", baseline);
+      console.log("  after ", next);
+    }
+  }
+
+  const baselineResults = entries.map((entry) => ({ label: entry.label, result: entry.baseline }));
+  const nextResults = entries.map((entry) => ({ label: entry.label, result: entry.next }));
+
+  console.log(`\nLIVE SHAKE BENCHMARK (${labels.length} fixtures, ${FRAMES} shaken frames each)`);
+  for (const field of ["value", "date", "time", "ampm"] as const) {
+    console.log(`  ${field.padEnd(5)} before ${summarize(baselineResults, field)}`);
+    console.log(`        after  ${summarize(nextResults, field)}`);
+  }
+  const baselineFullyCorrect = entries.filter(
+    (entry) =>
+      entry.baseline.value.correct &&
+      entry.baseline.date.correct &&
+      entry.baseline.time.correct,
+  ).length;
+  const nextFullyCorrect = entries.filter(
+    (entry) => entry.next.value.correct && entry.next.date.correct && entry.next.time.correct,
+  ).length;
+  console.log(
+    `  full  before ${baselineFullyCorrect}/${entries.length}    after ${nextFullyCorrect}/${entries.length}`,
+  );
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
