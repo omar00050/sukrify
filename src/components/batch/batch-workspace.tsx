@@ -20,7 +20,7 @@ import { useErrorMessage } from "@/hooks/use-error-message";
 import { findDuplicateKind, toDisplayGlucose } from "@/lib/glucose";
 import { toDateTimeLocalValue } from "@/lib/dates";
 import { getReadingExtractor, prepareOcr } from "@/lib/ocr";
-import { preparePhoto } from "@/lib/ocr/image-input";
+import { copyPhotoFile, type CopiedPhoto } from "@/lib/ocr/image-input";
 import { requestServerDecode } from "@/lib/ocr/server-decode";
 import type { ReadingExtraction } from "@/lib/ocr/types";
 import type { OcrWarning } from "@/lib/ocr/types";
@@ -125,7 +125,7 @@ export function BatchWorkspace({
   const [saving, setSaving] = useState(false);
   const [summary, setSummary] = useState<BatchSaveSummary | null>(null);
   const [attemptedSave, setAttemptedSave] = useState(false);
-  const [cropQueue, setCropQueue] = useState<File[]>([]);
+  const [cropQueue, setCropQueue] = useState<CopiedPhoto[]>([]);
   const [cropIndex, setCropIndex] = useState(0);
   const [aiTips, setAiTips] = useState<{ ids: string[]; scope: "single" | "all" } | null>(null);
 
@@ -291,6 +291,7 @@ export function BatchWorkspace({
       aiRunningRef.current += 1;
       void (async () => {
         try {
+          const aiStarted = performance.now();
           const response = await requestAiReading({
             patientId: patient.id,
             blob: job.blob,
@@ -300,6 +301,16 @@ export function BatchWorkspace({
           });
           if (mountedRef.current) {
             applyAiResponse(job.id, response);
+            recordOcrDiagnostic({
+              stage: "ai",
+              message: "free AI finished",
+              ms: Math.round(performance.now() - aiStarted),
+              meta: {
+                found: Boolean(response.reading),
+                provider: response.adminTrace?.[0]?.provider ?? null,
+                error: response.error ?? null,
+              },
+            });
             if (response.adminTrace && response.adminTrace.length > 0) {
               toast.info(formatAiTrace(response.adminTrace), { duration: 12_000 });
             }
@@ -328,6 +339,7 @@ export function BatchWorkspace({
         const blob = blobsRef.current.get(id);
         if (!blob) continue;
         updateDraft(id, { aiStatus: "reading" });
+        const paidStarted = performance.now();
         const response = await requestAiReading({
           patientId: patient.id,
           blob,
@@ -336,6 +348,16 @@ export function BatchWorkspace({
         });
         if (!mountedRef.current) return;
         applyAiResponse(id, response);
+        recordOcrDiagnostic({
+          stage: "ai",
+          message: "paid AI finished",
+          ms: Math.round(performance.now() - paidStarted),
+          meta: {
+            found: Boolean(response.reading),
+            provider: response.adminTrace?.[0]?.provider ?? null,
+            error: response.error ?? null,
+          },
+        });
         if (response.adminTrace && response.adminTrace.length > 0) {
           toast.info(formatAiTrace(response.adminTrace), { duration: 12_000 });
         }
@@ -445,6 +467,12 @@ export function BatchWorkspace({
         ]);
         if (first.done) {
           extraction = first.value;
+          recordOcrDiagnostic({
+            stage: "extract",
+            message: "on-device extraction done",
+            ms: Math.round(performance.now() - extractionStarted),
+            meta: { method: extraction?.engine ?? "none" },
+          });
         } else {
           recordOcrDiagnostic({
             stage: "extract",
@@ -470,7 +498,11 @@ export function BatchWorkspace({
             stage: "server",
             message: "crop decode",
             ms: Math.round(performance.now() - serverStarted),
-            meta: { found: Boolean(cropResult.reading) },
+            meta: {
+              found: Boolean(cropResult.reading),
+              method: cropResult.reading?.detection ?? null,
+              error: cropResult.error ?? null,
+            },
           });
           serverReading = cropResult.reading;
           const deviceFailedCompletely =
@@ -491,7 +523,11 @@ export function BatchWorkspace({
               stage: "server",
               message: "full decode",
               ms: Math.round(performance.now() - fullStarted),
-              meta: { found: Boolean(fullResult.reading) },
+              meta: {
+                found: Boolean(fullResult.reading),
+                method: fullResult.reading?.detection ?? null,
+                error: fullResult.error ?? null,
+              },
             });
             if (fullResult.reading && fullResult.reading.value != null) {
               serverReading = fullResult.reading;
@@ -666,6 +702,11 @@ export function BatchWorkspace({
 
   function addPhoto(blob: Blob, source: "camera" | "upload", ocrBlob: Blob = blob, fullBlob?: Blob) {
     const id = nanoid(12);
+    recordOcrDiagnostic({
+      stage: "input",
+      message: "photo added",
+      meta: { source, type: blob.type || null, sizeKb: Math.round(blob.size / 1024) },
+    });
     const imageUrl = URL.createObjectURL(blob);
     imageUrlsRef.current.add(imageUrl);
     blobsRef.current.set(id, blob);
@@ -774,21 +815,47 @@ export function BatchWorkspace({
     void processQueue();
   }
 
-  function handleFiles(event: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []).filter((file) =>
-      file.type.startsWith("image/"),
-    );
-    event.target.value = "";
-    if (files.length === 0) {
-      toast.error(t("imageError"));
+  async function handleFiles(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const selected = Array.from(input.files ?? []);
+    if (selected.length === 0) {
+      input.value = "";
       return;
     }
-    setCropQueue(files);
+    const candidates = selected.filter((file) => !file.type || file.type.startsWith("image/"));
+    recordOcrDiagnostic({
+      stage: "input",
+      message: "files selected",
+      meta: { count: selected.length, candidates: candidates.length },
+    });
+    // Read every selected file before any other await: on Android a File from the
+    // input is only a gallery reference and can go stale while later photos wait.
+    const settled = await Promise.allSettled(candidates.map((file) => copyPhotoFile(file)));
+    input.value = "";
+    const copied: CopiedPhoto[] = [];
+    let failures = 0;
+    for (const result of settled) {
+      if (result.status === "fulfilled") copied.push(result.value);
+      else failures += 1;
+    }
+    if (failures > 0) {
+      toast.error(
+        failures === 1 ? t("photoReadFailed") : t("photoReadFailedMany", { count: failures }),
+        {
+          action: { label: t("pickAgain"), onClick: () => fileInputRef.current?.click() },
+        },
+      );
+    }
+    if (copied.length === 0) {
+      if (failures === 0) toast.error(t("imageError"));
+      return;
+    }
+    setCropQueue(copied);
     setCropIndex(0);
   }
 
-  function confirmCrop(blob: Blob, ocrBlob?: Blob) {
-    addPhoto(blob, "upload", ocrBlob);
+  function confirmCrop(blob: Blob, ocrBlob?: Blob, fullBlob?: Blob) {
+    addPhoto(blob, "upload", ocrBlob, fullBlob);
     if (cropIndex + 1 < cropQueue.length) {
       setCropIndex((current) => current + 1);
     } else {
@@ -903,7 +970,7 @@ export function BatchWorkspace({
     );
   }
 
-  const cropFile = cropQueue[cropIndex] ?? null;
+  const cropItem = cropQueue[cropIndex] ?? null;
   const capturedCount = drafts.filter((draft) => draft.source === "camera").length;
 
   return (
@@ -1141,7 +1208,7 @@ export function BatchWorkspace({
       </div>
 
       <ImageCropDialog
-        file={cropFile}
+        file={cropItem?.blob ?? null}
         index={cropIndex}
         total={cropQueue.length}
         onConfirm={confirmCrop}
@@ -1150,6 +1217,8 @@ export function BatchWorkspace({
           setCropIndex(0);
         }}
       />
+
+      <OcrDiagnosticsPanel />
 
       <Dialog
         open={Boolean(aiTips)}

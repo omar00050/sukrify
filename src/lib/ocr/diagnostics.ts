@@ -18,21 +18,38 @@ export interface OcrDiagnosticEvent {
   meta?: Record<string, string | number | boolean | null>;
 }
 
+let enabled = process.env.NODE_ENV === "development";
 let nextId = 0;
 let events: OcrDiagnosticEvent[] = [];
 const listeners = new Set<() => void>();
 
+function emit(): void {
+  for (const listener of listeners) listener();
+}
+
 export function isOcrDiagnosticsEnabled(): boolean {
-  return process.env.NODE_ENV === "development";
+  return enabled;
+}
+
+export function setOcrDiagnosticsEnabled(value: boolean): void {
+  if (enabled === value) return;
+  enabled = value;
+  if (!enabled) events = [];
+  emit();
+}
+
+export function clearOcrDiagnostics(): void {
+  events = [];
+  emit();
 }
 
 export function recordOcrDiagnostic(
   event: Omit<OcrDiagnosticEvent, "id" | "at">,
 ): void {
-  if (!isOcrDiagnosticsEnabled()) return;
+  if (!enabled) return;
   const entry: OcrDiagnosticEvent = { ...event, id: ++nextId, at: Date.now() };
   events = [entry, ...events].slice(0, 40);
-  for (const listener of listeners) listener();
+  emit();
 }
 
 export function getOcrDiagnostics(): OcrDiagnosticEvent[] {

@@ -107,10 +107,113 @@ export async function preparePhoto(
       resized: result.width !== width || result.height !== height,
     };
   } catch {
-    recordOcrDiagnostic({ stage: "input", message: "photo decode failed", error: file.name });
+    recordOcrDiagnostic({
+      stage: "input",
+      message: "photo decode failed",
+      meta: { declaredType: file.type || null, sizeKb: Math.round(file.size / 1024) },
+    });
     throw new PhotoDecodeError();
   } finally {
     bitmap?.close();
     if (image) URL.revokeObjectURL(image.src);
   }
+}
+
+export interface CopiedPhoto {
+  name: string;
+  blob: Blob;
+  type: string;
+  size: number;
+}
+
+function ascii(bytes: Uint8Array, offset: number, length: number): string {
+  let out = "";
+  for (let index = 0; index < length && offset + index < bytes.length; index += 1) {
+    out += String.fromCharCode(bytes[offset + index]!);
+  }
+  return out;
+}
+
+export function detectImageMime(bytes: Uint8Array): string | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (bytes.length >= 12 && ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") {
+    return "image/webp";
+  }
+  const gif = ascii(bytes, 0, 6);
+  if (gif === "GIF87a" || gif === "GIF89a") return "image/gif";
+  if (bytes.length >= 12 && ascii(bytes, 4, 4) === "ftyp") {
+    const brand = ascii(bytes, 8, 4);
+    if (["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"].includes(brand)) {
+      return "image/heic";
+    }
+    if (brand === "avif" || brand === "avis") return "image/avif";
+  }
+  if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return "image/bmp";
+  if (
+    bytes.length >= 4 &&
+    ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
+      (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))
+  ) {
+    return "image/tiff";
+  }
+  return null;
+}
+
+// Android hands out File objects that are only references to the gallery item; the
+// reference can be invalidated after the input change, so every file is copied to
+// memory immediately and only the copy is used afterwards.
+export async function copyPhotoFile(file: File): Promise<CopiedPhoto> {
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  } catch (error) {
+    recordOcrDiagnostic({
+      stage: "input",
+      message: "file copy failed",
+      error: error instanceof Error ? error.name : "read_error",
+      meta: { declaredType: file.type || null, sizeKb: Math.round(file.size / 1024) },
+    });
+    throw new PhotoDecodeError("file_copy_failed");
+  }
+  const sniffed = detectImageMime(bytes);
+  const declared = file.type.startsWith("image/") ? file.type : "";
+  const type = sniffed ?? (declared || null);
+  if (!type) {
+    recordOcrDiagnostic({
+      stage: "input",
+      message: "not an image",
+      meta: { declaredType: file.type || null, sizeKb: Math.round(bytes.byteLength / 1024) },
+    });
+    throw new PhotoDecodeError("not_image");
+  }
+  recordOcrDiagnostic({
+    stage: "input",
+    message: "photo copied to memory",
+    meta: {
+      type,
+      sizeKb: Math.round(bytes.byteLength / 1024),
+      sniffed: Boolean(sniffed),
+    },
+  });
+  return {
+    name: file.name,
+    blob: new Blob([bytes.buffer as ArrayBuffer], { type }),
+    type,
+    size: bytes.byteLength,
+  };
 }

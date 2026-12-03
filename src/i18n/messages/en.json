@@ -581,7 +581,10 @@
     "liveReady": "Ready",
     "liveQuality": "Frame quality",
     "aiAdminTrace": "AI provider trace",
-    "imageDecodeFailed": "Some photos could not be decoded. Export them as JPEG or retake the photo."
+    "imageDecodeFailed": "Some photos could not be decoded. Export them as JPEG or retake the photo.",
+    "photoReadFailed": "Couldn't read this photo, pick it again.",
+    "photoReadFailedMany": "Couldn't read {count} photos, pick them again.",
+    "pickAgain": "Pick again"
   },
   "Ocr": {
     "title": "Meter scan",

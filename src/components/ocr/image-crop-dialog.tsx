@@ -33,7 +33,7 @@ export function ImageCropDialog({
   onConfirm,
   onCancel,
 }: {
-  file: File | null;
+  file: Blob | null;
   index: number;
   total: number;
   onConfirm: (blob: Blob, ocrBlob?: Blob, fullBlob?: Blob) => void;
@@ -50,6 +50,14 @@ export function ImageCropDialog({
   const [imageError, setImageError] = useState(false);
   const detectorRef = useRef<LcdWorkerClient | null>(null);
   const runIdRef = useRef(0);
+  const objectUrlRef = useRef<string | null>(null);
+
+  function releaseObjectUrl() {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }
 
   useEffect(() => {
     if (!file) {
@@ -57,13 +65,17 @@ export function ImageCropDialog({
       return;
     }
     const objectUrl = URL.createObjectURL(file);
+    objectUrlRef.current = objectUrl;
     setUrl(objectUrl);
     setCrop(DEFAULT_CROP);
     setQuad(null);
     setManual(false);
     setProcessing(false);
     setImageError(false);
-    return () => URL.revokeObjectURL(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+      if (objectUrlRef.current === objectUrl) objectUrlRef.current = null;
+    };
   }, [file]);
 
   useEffect(() => {
@@ -227,7 +239,11 @@ export function ImageCropDialog({
                   src={url}
                   alt=""
                   className="block max-h-[52dvh] max-w-full object-contain"
-                  onError={() => setImageError(true)}
+                  onLoad={releaseObjectUrl}
+                  onError={() => {
+                    releaseObjectUrl();
+                    setImageError(true);
+                  }}
                 />
                 <CropOverlay
                   rect={crop}

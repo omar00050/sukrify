@@ -40,3 +40,7 @@ package-lock.json
 # generated OCR runtime assets
 /public/opencv
 /public/ocr
+training-data
+tests
+newPH/
+desktop.ini

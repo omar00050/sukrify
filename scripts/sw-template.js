@@ -97,11 +97,14 @@ function isExcluded(url, request) {
   if (
     url.pathname === "/api" ||
     url.pathname.startsWith("/api/") ||
+    url.pathname === "/profile" ||
+    url.pathname.startsWith("/profile/") ||
     url.pathname.startsWith("/socket.io") ||
     url.pathname.startsWith("/__internal") ||
     url.pathname === "/sw.js" ||
     url.pathname.startsWith("/_next/webpack-hmr")
   ) {
+    // Profile pages carry per-user data; never intercept them, let the network answer.
     return true;
   }
   // RSC navigation payloads can contain route data; never cache them.
@@ -184,13 +187,17 @@ self.addEventListener("fetch", (event) => {
             }
           }
           const offline = await caches.match(OFFLINE_URL);
-          return (
-            offline ||
-            new Response("Offline", {
-              status: 503,
-              headers: { "content-type": "text/plain; charset=utf-8" },
-            })
-          );
+          if (offline) return offline;
+          try {
+            return await fetch(request);
+          } catch {
+            // Never resolve respondWith with Response.error(); a plain offline document
+            // avoids Chrome's "network error response" warning.
+            return new Response(
+              '<!doctype html><meta charset="utf-8"><title>Offline</title><p>You are offline.</p>',
+              { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+            );
+          }
         }
       })(),
     );
@@ -202,7 +209,12 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         const cached = await caches.match(request);
         if (cached) return cached;
-        const response = await fetch(request);
+        let response;
+        try {
+          response = await fetch(request);
+        } catch {
+          return new Response("", { status: 504, statusText: "Offline" });
+        }
         if (response.ok && response.type === "basic") {
           const cache = await caches.open(OCR_CACHE);
           await cache.put(request, response.clone());
@@ -235,14 +247,5 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
-
-  event.respondWith(
-    (async () => {
-      try {
-        return await fetch(request);
-      } catch {
-        return (await caches.match(request)) || Response.error();
-      }
-    })(),
-  );
+  // Everything else (RSC payloads, non-navigation GETs) goes straight to the network.
 });

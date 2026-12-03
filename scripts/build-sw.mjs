@@ -8,6 +8,8 @@ const root = process.cwd();
 const nextStatic = path.join(root, ".next", "static");
 const publicDir = path.join(root, "public");
 const templatePath = path.join(root, "scripts", "sw-template.js");
+// Bump when the fetch behavior changes so installed phones pick up the fix.
+const SW_REVISION = 3;
 const outputPath = path.join(publicDir, "sw.js");
 
 async function walk(dir) {
@@ -108,8 +110,8 @@ export async function buildServiceWorker() {
     ]),
   ];
   const buildId = await readFile(path.join(root, ".next", "BUILD_ID"), "utf8").catch(() => "");
-  const version = `${buildId.trim() || "dev"}-${Date.now().toString(36)}-${createHash("sha256")
-    .update(`${precache.length}:${await readFile(templatePath, "utf8")}:${Date.now()}`)
+  const version = `${buildId.trim() || "dev"}-${Date.now().toString(36)}-r${SW_REVISION}-${createHash("sha256")
+    .update(`${SW_REVISION}:${precache.length}:${await readFile(templatePath, "utf8")}:${Date.now()}`)
     .digest("hex")
     .slice(0, 10)}`;
 
