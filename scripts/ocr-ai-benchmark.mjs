@@ -376,7 +376,7 @@ if (!CHAIN_ONLY && geminiKeys.length > 0) {
 }
 
 if (!CHAIN_ONLY && openCodeKey) {
-  const bucket = emptyBucket("opencode · decision models");
+  const bucket = emptyBucket("opencode · go vision models");
   for (const fixture of fixtures) {
     const result = await providers.tryOpenCode({
       apiKey: openCodeKey,

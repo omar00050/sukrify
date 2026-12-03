@@ -19,7 +19,9 @@ import type { DataRepository } from "@/lib/data/repository";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { findDuplicateKind, toDisplayGlucose } from "@/lib/glucose";
 import { toDateTimeLocalValue } from "@/lib/dates";
-import { getReadingExtractor } from "@/lib/ocr";
+import { getReadingExtractor, prepareOcr } from "@/lib/ocr";
+import { preparePhoto } from "@/lib/ocr/image-input";
+import { requestServerDecode } from "@/lib/ocr/server-decode";
 import type { ReadingExtraction } from "@/lib/ocr/types";
 import type { OcrWarning } from "@/lib/ocr/types";
 import {
@@ -45,6 +47,8 @@ import {
 import { BatchDraftRow } from "@/components/batch/batch-draft-row";
 import { MeterCamera } from "@/components/camera/meter-camera";
 import { ImageCropDialog } from "@/components/ocr/image-crop-dialog";
+import { OcrDiagnosticsPanel } from "@/components/ocr/ocr-diagnostics-panel";
+import { recordOcrDiagnostic } from "@/lib/ocr/diagnostics";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -63,6 +67,7 @@ interface PhotoJob {
   id: string;
   blob: Blob;
   ocrBlob?: Blob;
+  fullBlob?: Blob;
   device?: AiDeviceHint;
 }
 
@@ -130,6 +135,7 @@ export function BatchWorkspace({
   const mountedRef = useRef(true);
   const blobsRef = useRef(new Map<string, Blob>());
   const ocrBlobsRef = useRef(new Map<string, Blob>());
+  const fullBlobsRef = useRef(new Map<string, Blob | undefined>());
   const imageUrlsRef = useRef(new Set<string>());
   const aiQueueRef = useRef<PhotoJob[]>([]);
   const aiRunningRef = useRef(0);
@@ -151,6 +157,7 @@ export function BatchWorkspace({
       imageUrlsRef.current.clear();
       blobsRef.current.clear();
       ocrBlobsRef.current.clear();
+      fullBlobsRef.current.clear();
     };
   }, []);
 
@@ -296,6 +303,9 @@ export function BatchWorkspace({
             if (response.adminNotice) {
               toast.warning(response.adminNotice, { duration: 12_000 });
             }
+            if (response.adminTrace && response.adminTrace.length > 0) {
+              toast.info(formatAiTrace(response.adminTrace), { duration: 12_000 });
+            }
           }
         } finally {
           aiRunningRef.current -= 1;
@@ -329,6 +339,9 @@ export function BatchWorkspace({
         });
         if (!mountedRef.current) return;
         applyAiResponse(id, response);
+        if (response.adminTrace && response.adminTrace.length > 0) {
+          toast.info(formatAiTrace(response.adminTrace), { duration: 12_000 });
+        }
         if (response.paidStatus === "limit") {
           const remaining = paidQueueRef.current;
           paidQueueRef.current = [];
@@ -409,68 +422,229 @@ export function BatchWorkspace({
       while (mountedRef.current && queueRef.current.length > 0) {
         const job = queueRef.current.shift()!;
         updateDraft(job.id, { ocrStatus: "processing" });
-        try {
-          const extraction = await getReadingExtractor().extract({
+        let extraction: ReadingExtraction | null = null;
+        const extractionStarted = performance.now();
+        const extractionPromise = getReadingExtractor()
+          .extract({
             image: job.ocrBlob ?? job.blob,
             detailImage: job.blob,
             timeZone,
             dateFormat: patient.dateFormat,
+          })
+          .catch((error) => {
+            console.warn("[ocr] extraction failed", error);
+            recordOcrDiagnostic({
+              stage: "extract",
+              message: "on-device extraction failed",
+              error: error instanceof Error ? error.message : String(error),
+            });
+            return null;
           });
-          if (!mountedRef.current) return;
-          const needsAi = extractionNeedsAi(extraction);
-          const online = typeof navigator !== "undefined" && navigator.onLine;
-          reportOnDeviceResult(patient.id, !needsAi);
-          const patch: Partial<BatchDraft> = {
-            ocrStatus: "ready",
-            confidence: extraction.confidence,
-            warnings: extraction.warnings,
-            debug: extraction.debug,
-            engine: extraction.engine,
-            dateAssumedYear: extraction.dateAssumedYear,
-            value:
-              extraction.value != null && !extraction.special
-                ? String(toDisplayGlucose(extraction.value, unit))
-                : "",
-            special: extraction.special,
-            aiStatus: needsAi && online ? "reading" : "idle",
-            expanded:
-              needsAi ||
-              extraction.warnings.includes("low_confidence") ||
-              Boolean(extraction.special) ||
-              !extraction.value ||
-              !extraction.measuredAt,
-          };
-          if (extraction.measuredAt) {
-            const localValue = toDateTimeLocalValue(extraction.measuredAt, timeZone);
-            patch.measuredAt = localValue;
-            patch.meridiemRequired = isAmbiguousMeridiem(localValue, extraction.warnings);
-            patch.meridiem = null;
-          }
-          updateDraft(job.id, patch);
-          if (needsAi && online) {
-            const deviceHint =
-              extraction.value != null || extraction.special
-                ? {
-                    value: extraction.value,
-                    special: extraction.special,
-                    confidence: extraction.confidence,
-                  }
-                : undefined;
-            enqueueFreeAi(job.id, job.blob, deviceHint);
-          }
-        } catch (error) {
-          console.warn("[ocr] extraction failed", error);
-          if (!mountedRef.current) return;
-          const online = typeof navigator !== "undefined" && navigator.onLine;
-          reportOnDeviceResult(patient.id, false);
-          updateDraft(job.id, {
-            ocrStatus: "error",
-            confidence: null,
-            warnings: [],
-            aiStatus: online ? "reading" : "idle",
-            expanded: true,
+        const first = await Promise.race([
+          extractionPromise.then((value) => ({ done: true as const, value })),
+          new Promise<{ done: false }>((resolve) =>
+            window.setTimeout(() => resolve({ done: false }), 1500),
+          ),
+        ]);
+        if (first.done) {
+          extraction = first.value;
+        } else {
+          recordOcrDiagnostic({
+            stage: "extract",
+            message: "on-device extraction exceeded 1.5s; server fallback",
+            ms: Math.round(performance.now() - extractionStarted),
           });
-          if (online) enqueueFreeAi(job.id, job.blob);
+        }
+        if (!mountedRef.current) return;
+        const online = typeof navigator !== "undefined" && navigator.onLine;
+        const deviceNeeds = !extraction || extractionNeedsAi(extraction);
+        reportOnDeviceResult(patient.id, extraction ? !deviceNeeds : false);
+
+        let serverReading: Awaited<ReturnType<typeof requestServerDecode>>["reading"] = null;
+        if (deviceNeeds) {
+          const crop = job.ocrBlob ?? job.blob;
+          const cropResult = await requestServerDecode({
+            blob: crop,
+            mode: "crop",
+            dateFormat: patient.dateFormat,
+          });
+          serverReading = cropResult.reading;
+          const deviceFailedCompletely =
+            !extraction ||
+            (extraction.value == null && !extraction.special && !extraction.measuredAt);
+          if (
+            deviceFailedCompletely &&
+            job.fullBlob &&
+            (!serverReading || (serverReading.value == null && !serverReading.special))
+          ) {
+            const fullResult = await requestServerDecode({
+              blob: job.fullBlob,
+              mode: "full",
+              dateFormat: patient.dateFormat,
+            });
+            if (fullResult.reading && fullResult.reading.value != null) {
+              serverReading = fullResult.reading;
+            } else if (fullResult.reading && !serverReading) {
+              serverReading = fullResult.reading;
+            }
+          }
+        }
+        if (!mountedRef.current) return;
+
+        const warnings = new Set<OcrWarning>(extraction?.warnings ?? []);
+        const deviceValueConfident = Boolean(
+          extraction &&
+            (extraction.value != null || extraction.special) &&
+            !warnings.has("value_missing") &&
+            !warnings.has("low_confidence") &&
+            extraction.fields.value.confidence >= 55,
+        );
+        let value =
+          extraction?.value != null && !extraction.special
+            ? String(toDisplayGlucose(extraction.value, unit))
+            : "";
+        let special = extraction?.special ?? null;
+        let confidence = extraction?.confidence ?? null;
+        let engine: BatchDraft["engine"] = extraction?.engine;
+        const serverValueOk = Boolean(
+          serverReading &&
+            (serverReading.special || serverReading.value != null) &&
+            serverReading.valueConfidence >= 0.55,
+        );
+        let bestValueConfidence = deviceValueConfident
+          ? extraction!.fields.value.confidence / 100
+          : 0;
+        if (!deviceValueConfident && serverValueOk && serverReading) {
+          special = serverReading.special;
+          value =
+            serverReading.special || serverReading.value == null
+              ? ""
+              : String(toDisplayGlucose(serverReading.value, unit));
+          confidence = Math.round(serverReading.valueConfidence * 100);
+          engine = "server";
+          bestValueConfidence = serverReading.valueConfidence;
+          warnings.delete("value_missing");
+          warnings.delete("low_confidence");
+        }
+
+        let measuredAtLocal = extraction?.measuredAt
+          ? toDateTimeLocalValue(extraction.measuredAt, timeZone)
+          : "";
+        let dateAssumedYear = extraction?.dateAssumedYear ?? false;
+        let meridiemRequired = extraction?.measuredAt
+          ? isAmbiguousMeridiem(measuredAtLocal, [...warnings])
+          : false;
+        let meridiem: "AM" | "PM" | null = null;
+        const deviceDateOk = Boolean(
+          extraction?.measuredAt &&
+            !warnings.has("date_missing") &&
+            extraction.fields.date.confidence >= 45,
+        );
+        const deviceTimeOk = Boolean(
+          extraction?.measuredAt &&
+            !warnings.has("time_missing") &&
+            extraction.fields.time.confidence >= 40,
+        );
+        let bestDateConfidence = deviceDateOk ? extraction!.fields.date.confidence / 100 : 0;
+        let bestTimeConfidence = deviceTimeOk ? extraction!.fields.time.confidence / 100 : 0;
+        if (
+          serverReading &&
+          (!deviceDateOk || !deviceTimeOk) &&
+          serverReading.date &&
+          serverReading.dateConfidence >= 0.45 &&
+          (serverReading.time ? serverReading.timeConfidence >= 0.4 : Boolean(measuredAtLocal))
+        ) {
+          const timeMatch = measuredAtLocal.match(/T(\d{1,2}):(\d{2})/);
+          const fallbackTime = timeMatch
+            ? { hour: Number(timeMatch[1]), minute: Number(timeMatch[2]) }
+            : null;
+          const measured = buildAiMeasuredAt(
+            {
+              value: serverReading.value,
+              special: serverReading.special,
+              date: serverReading.date,
+              time: serverReading.time,
+              ampm: serverReading.ampm,
+              unit: null,
+              confidence: serverReading.confidence,
+              lowConfidence: false,
+            },
+            timeZone,
+            fallbackTime,
+          );
+          if (measured) {
+            measuredAtLocal = toDateTimeLocalValue(measured.measuredAt, timeZone);
+            dateAssumedYear = measured.assumedYear;
+            const hour = Number(measuredAtLocal.slice(11, 13));
+            const ambiguous = !serverReading.ampm && hour >= 1 && hour <= 12;
+            meridiemRequired = ambiguous;
+            meridiem = ambiguous ? null : serverReading.ampm;
+            bestDateConfidence = Math.max(bestDateConfidence, serverReading.dateConfidence);
+            bestTimeConfidence = Math.max(bestTimeConfidence, serverReading.timeConfidence);
+            engine = "server";
+            if (!deviceDateOk) warnings.delete("date_missing");
+            if (!deviceTimeOk) warnings.delete("time_missing");
+            if (meridiemRequired) warnings.add("time_without_meridiem");
+            else warnings.delete("time_without_meridiem");
+          }
+        }
+
+        const parsedMeasured = measuredAtLocal
+          ? parseZonedDateTimeLocal(measuredAtLocal, timeZone)
+          : null;
+        const dateCheck = parsedMeasured
+          ? evaluateAiDateCheck({
+              measuredAt: parsedMeasured,
+              otherDates: drafts
+                .filter((other) => other.id !== job.id && other.ocrStatus === "ready")
+                .map((other) => parseZonedDateTimeLocal(other.measuredAt, timeZone))
+                .filter(
+                  (value): value is Date =>
+                    value instanceof Date && !Number.isNaN(value.getTime()),
+                ),
+            }).check
+          : false;
+
+        const valueOk = bestValueConfidence >= 0.7;
+        const dateOk = bestDateConfidence >= 0.5;
+        const timeOk =
+          bestTimeConfidence >= 0.45 &&
+          (Boolean(meridiem) || (Boolean(measuredAtLocal) && !meridiemRequired));
+        const needsAiAfter = !valueOk || !dateOk || !timeOk;
+        const patch: Partial<BatchDraft> = {
+          ocrStatus: "ready",
+          confidence,
+          warnings: [...warnings],
+          debug: extraction?.debug,
+          engine,
+          dateAssumedYear,
+          value,
+          special,
+          measuredAt: measuredAtLocal,
+          meridiemRequired,
+          meridiem,
+          dateCheck,
+          aiStatus: needsAiAfter && online ? "reading" : "idle",
+          expanded:
+            needsAiAfter ||
+            warnings.has("low_confidence") ||
+            Boolean(special) ||
+            !value ||
+            !measuredAtLocal,
+        };
+        updateDraft(job.id, patch);
+        if (needsAiAfter && online) {
+          const numericValue = special ? null : Number(value);
+          const deviceHint =
+            special ||
+            (typeof numericValue === "number" && Number.isFinite(numericValue) && numericValue > 0)
+              ? {
+                  value: special ? null : Math.round(numericValue as number),
+                  special,
+                  confidence: Math.round(bestValueConfidence * 100),
+                }
+              : undefined;
+          enqueueFreeAi(job.id, job.blob, deviceHint);
         }
       }
     } finally {
@@ -479,12 +653,13 @@ export function BatchWorkspace({
     }
   }
 
-  function addPhoto(blob: Blob, source: "camera" | "upload", ocrBlob: Blob = blob) {
+  function addPhoto(blob: Blob, source: "camera" | "upload", ocrBlob: Blob = blob, fullBlob?: Blob) {
     const id = nanoid(12);
     const imageUrl = URL.createObjectURL(blob);
     imageUrlsRef.current.add(imageUrl);
     blobsRef.current.set(id, blob);
     ocrBlobsRef.current.set(id, ocrBlob);
+    fullBlobsRef.current.set(id, fullBlob);
     const draft: BatchDraft = {
       id,
       source,
@@ -512,7 +687,7 @@ export function BatchWorkspace({
       decisionTouched: false,
     };
     setDrafts((current) => [...current, draft]);
-    queueRef.current.push({ id, blob, ocrBlob });
+    queueRef.current.push({ id, blob, ocrBlob, fullBlob });
     void processQueue();
   }
 
@@ -555,6 +730,7 @@ export function BatchWorkspace({
     }
     blobsRef.current.delete(id);
     ocrBlobsRef.current.delete(id);
+    fullBlobsRef.current.delete(id);
     queueRef.current = queueRef.current.filter((job) => job.id !== id);
     aiQueueRef.current = aiQueueRef.current.filter((job) => job.id !== id);
     paidQueueRef.current = paidQueueRef.current.filter((queued) => queued !== id);
@@ -785,7 +961,7 @@ export function BatchWorkspace({
             <div className="p-3">
               {mode === "camera" ? (
                 <MeterCamera
-                  onCapture={(blob, ocrBlob) => addPhoto(blob, "camera", ocrBlob)}
+                  onCapture={(blob, ocrBlob, fullBlob) => addPhoto(blob, "camera", ocrBlob, fullBlob)}
                   capturedCount={capturedCount}
                   dateFormat={patient.dateFormat}
                 />

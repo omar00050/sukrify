@@ -33,7 +33,7 @@ export interface BatchDraft {
   confidence: number | null;
   warnings: OcrWarning[];
   debug?: OcrDebug;
-  engine?: ReadingExtraction["engine"];
+  engine?: ReadingExtraction["engine"] | "server";
   meridiemRequired: boolean;
   meridiem: "AM" | "PM" | null;
   dateAssumedYear: boolean;

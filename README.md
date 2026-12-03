@@ -172,7 +172,7 @@ Full runbook, backups, HTTPS, and updates: [docs/DEPLOYMENT.md](./docs/DEPLOYMEN
 | `OPENROUTER_API_KEY` | No | Free OpenRouter vision models. |
 | `OPENROUTER_BENCHMARK_API_KEY` | No | Separate key used only by the local benchmark. |
 | `GEMINI_API_KEY` / `_1` / `_2` | No | Gemini free-tier keys with automatic failover. |
-| `OPENCODE_GO_API_KEY` | No | Paid decision-model step, only after a user tap. |
+| `OPENCODE_GO_API_KEY` | No | Paid Go vision step (proof-verified models), only after a user tap. |
 | `OCR_OPENCODE_DAILY_LIMIT` / `OCR_OPENCODE_PER_IMAGE_LIMIT` | No | Paid-step limits (default 20/day, 3/image). |
 | `PORT` | No | Server port, default 3000. |
 

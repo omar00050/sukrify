@@ -1,5 +1,6 @@
 import type { SevenSegmentResult } from "@/lib/ocr/seven-segment/decoder";
 import type { DateFormat } from "@/types/domain";
+import { recordOcrDiagnostic } from "@/lib/ocr/diagnostics";
 
 interface PendingRequest {
   resolve: (value: { result: SevenSegmentResult; processingMs: number }) => void;
@@ -8,6 +9,7 @@ interface PendingRequest {
 }
 
 let worker: Worker | null = null;
+let readyLogged = false;
 let requestId = 0;
 const pending = new Map<number, PendingRequest>();
 
@@ -26,6 +28,10 @@ function getWorker(): Worker {
     if (!request) return;
     pending.delete(data.id);
     window.clearTimeout(request.timer);
+    if (!readyLogged) {
+      readyLogged = true;
+      recordOcrDiagnostic({ stage: "seven-segment", message: "worker ready" });
+    }
     if (data.error || !data.result) {
       request.reject(new Error(data.error ?? "Seven-segment worker failed"));
       return;
@@ -74,6 +80,14 @@ export async function decodeSevenSegmentFrame(
       [copy.buffer],
     );
   });
+}
+
+export async function warmupSevenSegment() {
+  try {
+    await decodeSevenSegmentFrame(new Uint8Array(64 * 48), 64, 48, { debug: false });
+  } catch {
+    // Warming is best-effort; decoding will retry the worker if needed.
+  }
 }
 
 export function disposeSevenSegmentWorker() {

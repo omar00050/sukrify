@@ -160,6 +160,17 @@ export async function POST(request: Request) {
       reading: result.reading ? serializeAiReading(result.reading) : null,
       paidAvailable: result.paidAvailable,
       paidStatus: result.paidStatus,
+      adminTrace: user.isAdmin
+        ? result.attempts.map((attempt) => ({
+            provider: attempt.provider,
+            model: attempt.model,
+            keyIndex: attempt.keyIndex,
+            status: attempt.success ? ("succeeded" as const) : ("failed" as const),
+            reason: attempt.reason,
+            httpStatus: attempt.status,
+            latencyMs: attempt.latencyMs,
+          }))
+        : undefined,
     });
   } catch (error) {
     return handleApiError(error);

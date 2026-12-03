@@ -81,39 +81,24 @@ describe("AI answer validation", () => {
   });
 });
 
-function answer(choice: string, probability = 0.9) {
-  return { type: "choice", choice, probabilities: { [choice]: probability }, confidence: probability };
-}
-
-const openCodeAnswers = {
-  value_hundreds: answer("1"),
-  value_tens: answer("3"),
-  value_units: answer("6"),
-  date_month_tens: answer("1", 0.95),
-  date_month_units: answer("2", 0.8),
-  date_day_tens: answer("0", 0.85),
-  date_day_units: answer("2", 0.75),
-  time_hour_tens: answer("1"),
-  time_hour_units: answer("2"),
-  time_minute_tens: answer("2"),
-  time_minute_units: answer("9"),
-  ampm: answer("PM"),
-};
-
-describe("OpenCode System One answers", () => {
+describe("OpenCode Go vision models", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  function stubFetch(answers: Record<string, unknown>) {
+  function stubChat(content: string) {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ answers }), { status: 200 })),
+      vi.fn(async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 }),
+      ),
     );
   }
 
-  it("combines digit questions into a reading with min-digit confidence", async () => {
-    stubFetch(openCodeAnswers);
+  it("returns a reading with the model's confidence", async () => {
+    stubChat(
+      JSON.stringify({ value: 136, date: "12-02", time: "12:29", ampm: "PM", unit: "mg/dL", confidence: 0.75 }),
+    );
     const result = await tryOpenCode({
       apiKey: "test",
       imageDataUrl: "data:image/jpeg;base64,AAAA",
@@ -129,15 +114,10 @@ describe("OpenCode System One answers", () => {
     expect(result.reading?.confidence).toBeCloseTo(0.75, 5);
   });
 
-  it("supports single-digit hours and flags low digit confidence", async () => {
-    stubFetch({
-      ...openCodeAnswers,
-      time_hour_tens: answer("blank", 0.9),
-      time_hour_units: answer("9", 0.9),
-      time_minute_tens: answer("1", 0.5),
-      time_minute_units: answer("5", 0.9),
-      ampm: answer("AM", 0.95),
-    });
+  it("supports single-digit hours and flags low confidence", async () => {
+    stubChat(
+      JSON.stringify({ value: 87, date: "01-15", time: "9:15", ampm: "AM", unit: "mg/dL", confidence: 0.5 }),
+    );
     const result = await tryOpenCode({
       apiKey: "test",
       imageDataUrl: "data:image/jpeg;base64,AAAA",
@@ -147,13 +127,10 @@ describe("OpenCode System One answers", () => {
     expect(result.reading?.lowConfidence).toBe(true);
   });
 
-  it("detects HI from the value positions", async () => {
-    stubFetch({
-      ...openCodeAnswers,
-      value_hundreds: answer("H"),
-      value_tens: answer("I"),
-      value_units: answer("blank"),
-    });
+  it("detects HI readings", async () => {
+    stubChat(
+      JSON.stringify({ value: "HI", date: null, time: null, ampm: null, unit: null, confidence: 0.9 }),
+    );
     const result = await tryOpenCode({
       apiKey: "test",
       imageDataUrl: "data:image/jpeg;base64,AAAA",

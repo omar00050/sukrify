@@ -577,10 +577,11 @@
     "liveHoldSteady": "ثبّت يدك",
     "liveMoveCloser": "اقترب من الشاشة",
     "liveAvoidReflection": "تجنّب الانعكاس",
-    "liveReading": "جارٍ القراءة…",
+    "liveReading": "جارٍ المعالجة… ثبّت يدك",
     "liveReady": "جاهز",
     "liveQuality": "جودة الصورة",
-    "aiAdminTrace": "مسار مزوّدي الذكاء الاصطناعي"
+    "aiAdminTrace": "مسار مزوّدي الذكاء الاصطناعي",
+    "imageDecodeFailed": "تعذّر فك ترميز بعض الصور. صدّرها بصيغة JPEG أو أعد التقاطها."
   },
   "Ocr": {
     "title": "قراءة جهاز القياس",
@@ -791,7 +792,20 @@
     "aiKeyCounts": "نجاح / فشل",
     "aiOpenCodeDaily": "استخدام OpenCode يوميًا",
     "aiDailyLimit": "الحد اليومي",
-    "date": "التاريخ"
+    "date": "التاريخ",
+    "aiHealthTitle": "صحة المزوّدين",
+    "aiHealthDesc": "فحص وصول صغير لكل مفتاح مُعد. لا تُعرض صور ولا مفاتيح.",
+    "aiHealthButton": "تشغيل فحص الصحة",
+    "aiHealthRunning": "جارٍ الفحص…",
+    "aiHealthProvider": "المزوّد",
+    "aiHealthKey": "المفتاح",
+    "aiHealthPresent": "المفتاح موجود",
+    "aiHealthStatus": "الحالة",
+    "aiHealthLatency": "زمن الاستجابة",
+    "aiHealthCooldown": "التوقف",
+    "aiHealthError": "تعذّر تشغيل فحص الصحة.",
+    "aiHealthYes": "نعم",
+    "aiHealthNo": "لا"
   },
   "AccountSettings": {
     "title": "إعدادات الحساب",

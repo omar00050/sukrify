@@ -36,7 +36,7 @@ export function ImageCropDialog({
   file: File | null;
   index: number;
   total: number;
-  onConfirm: (blob: Blob, ocrBlob?: Blob) => void;
+  onConfirm: (blob: Blob, ocrBlob?: Blob, fullBlob?: Blob) => void;
   onCancel: () => void;
 }) {
   const t = useTranslations("Batch");
@@ -81,7 +81,16 @@ export function ImageCropDialog({
     try {
       detectorRef.current ??= new LcdWorkerClient();
       const bitmap = await createImageBitmap(file);
-      const result = await detectorRef.current.detectImage(bitmap);
+      const result = await Promise.race([
+        detectorRef.current.detectImage(bitmap),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
+      ]);
+      if (!result) {
+        setQuad(null);
+        setDetection("failed");
+        setManual(true);
+        return;
+      }
       if (run !== runIdRef.current) return;
       if (result.corners) {
         setQuad(result.corners);
@@ -89,11 +98,13 @@ export function ImageCropDialog({
       } else {
         setQuad(null);
         setDetection("failed");
+        setManual(true);
       }
     } catch {
       if (run !== runIdRef.current) return;
       setQuad(null);
       setDetection("failed");
+      setManual(true);
     }
   }
 
@@ -113,18 +124,18 @@ export function ImageCropDialog({
     try {
       if (useFullImage) {
         const result = await cropImageBlob(file, { x: 0, y: 0, width: 1, height: 1 });
-        onConfirm(result.blob);
+        onConfirm(result.blob, undefined, file);
         return;
       }
       if (quad && detectorRef.current && !manual) {
         try {
           const bitmap = await createImageBitmap(file);
           const warped = await detectorRef.current.warpImage(bitmap, quad, 1000);
-          onConfirm(warped.blob, warped.ocrBlob);
+          onConfirm(warped.blob, warped.ocrBlob, file);
           return;
         } catch {
           const result = await cropImageBlob(file, quadBounds(expandQuad(quad)));
-          onConfirm(result.blob);
+          onConfirm(result.blob, undefined, file);
           return;
         }
       }
@@ -133,16 +144,16 @@ export function ImageCropDialog({
           const bitmap = await createImageBitmap(file);
           detectorRef.current ??= new LcdWorkerClient();
           const warped = await detectorRef.current.warpImage(bitmap, quad, 1000);
-          onConfirm(warped.blob, warped.ocrBlob);
+          onConfirm(warped.blob, warped.ocrBlob, file);
           return;
         } catch {
           const result = await cropImageBlob(file, quadBounds(expandQuad(quad)));
-          onConfirm(result.blob);
+          onConfirm(result.blob, undefined, file);
           return;
         }
       }
       const result = await cropImageBlob(file, crop);
-      onConfirm(result.blob);
+      onConfirm(result.blob, undefined, file);
     } catch {
       toast.error(t("imageError"));
     } finally {

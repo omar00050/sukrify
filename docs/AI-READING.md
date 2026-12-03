@@ -61,7 +61,7 @@ Date-only AI answers are applied with the row's time when a time is available.
 
 ## Provider ordering, timeouts, and cooldowns
 
-- Per-model timeout: **15 seconds** for free models; **8 seconds** for the paid OpenCode decision models.
+- Per-model timeout: **15 seconds** for free models; **8 seconds** for the paid OpenCode Go vision models (primary starts immediately, backup hedged after 3.5s).
 - Gemini supports up to three keys: `GEMINI_API_KEY`, `GEMINI_API_KEY_1`, `GEMINI_API_KEY_2`. Keys are tried in order for each model. A rate-limited key is cooled down and the next key is used immediately; an invalid key is skipped for the rest of the process lifetime.
 - OpenRouter can be blocked account-wide for privacy/data-policy reasons or a reached free daily limit; the UI/admin notice explains the cause and the provider is skipped until reset.
 - Cooldowns and limits are persisted in `ProviderKeyState` (provider, model, key index, limitedAt, resetAt, reason, lastUsedAt, successCount, failureCount). **The key value itself is never stored.**
@@ -71,7 +71,8 @@ Date-only AI answers are applied with the row's time when a time is available.
 ## Paid AI step
 
 - Only runs after the user taps **Try AI**, following a one-time gentle "retake the photo" suggestion.
-- OpenCode Go decision models ask a per-digit choice question rather than free-form reading, with an **8s** timeout.
+- The Go step tries the best model that passed the strict OpenCode Go vision proof first (`glm-5.3-flash`), with `gemini-4-argon` hedged as the backup. Both receive the same JSON prompt as the free models and an **8s** timeout; the first valid answer wins and the other request is aborted.
+- The strict proof generated three fresh random synthetic seven-segment displays per Go model and kept a model only when all three images matched every field. Models that failed the proof are never wired.
 - Limits are enforced per user and per image from `AiUsage`: `OCR_OPENCODE_PER_IMAGE_LIMIT` (default 3) and `OCR_OPENCODE_DAILY_LIMIT` (default 20), where "day" is the patient's timezone date. Reservations are transactional and counted even when the model fails to answer.
 - `AiUsage` also records free-model attempts, on-device outcomes, latency, success, provider, model, key index, and failure reason. It never stores image content; only a hash is kept to enforce per-image limits.
 

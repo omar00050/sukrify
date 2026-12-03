@@ -1,4 +1,5 @@
 import type { Quad } from "@/lib/ocr/geometry";
+import { recordOcrDiagnostic } from "@/lib/ocr/diagnostics";
 
 export interface LcdFrameQuality {
   sharpness: number;
@@ -34,6 +35,7 @@ interface Pending {
 export class LcdWorkerClient {
   private worker: Worker | null = null;
   private requestId = 0;
+  private readyLogged = false;
   private pending = new Map<number, Pending>();
 
   private getWorker(): Worker {
@@ -46,7 +48,14 @@ export class LcdWorkerClient {
       if (!request) return;
       this.pending.delete(data.id);
       window.clearTimeout(request.timer);
-      if (data.error) request.reject(new Error(data.error));
+      if (!this.readyLogged) {
+        this.readyLogged = true;
+        recordOcrDiagnostic({ stage: "opencv", message: "worker ready" });
+      }
+      if (data.error) {
+        recordOcrDiagnostic({ stage: "opencv", message: "worker error", error: data.error });
+        request.reject(new Error(data.error));
+      }
       else request.resolve(data);
     });
     worker.addEventListener("error", (event) => {
@@ -95,6 +104,13 @@ export class LcdWorkerClient {
       },
       [image.data.buffer],
     );
+  }
+
+  warmup(): Promise<void> {
+    const image = new ImageData(64, 64);
+    return this.detectFrame(image, false)
+      .then(() => undefined)
+      .catch(() => undefined);
   }
 
   detectImage(bitmap: ImageBitmap): Promise<{ corners: Quad | null; score: number }> {

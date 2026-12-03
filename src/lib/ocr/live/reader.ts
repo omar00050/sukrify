@@ -148,33 +148,79 @@ export class LiveReader {
     const weight = frameWeight(sharpness, result.confidence, fused);
     if (kind === "full") {
       if (this.phase === "done") return;
-      const layout = result.digitLayout;
-      if (layout.value.length > 0) {
-        this.valueFrames.push({ layout, weight });
-        if (this.valueFrames.length > 8) this.valueFrames.shift();
-        const vote = voteField(this.valueFrames, "value");
-        if (vote) {
-          this.value.raw = normalizeValue(vote.raw);
-          this.value.confidence = vote.confidence;
-          this.recordVote(this.value, now, VALUE_LOCK_CONFIDENCE);
-        }
-      }
-      this.recordDateTime(layout, weight, now);
-      if (this.value.locked && this.phase === "value") {
-        this.phase = "datetime";
-        this.valueLockedAt = now;
-        this.datetimeDeadline = now + DATETIME_BUDGET_MS;
-      }
-      if (this.value.locked && this.date.locked && this.time.locked) {
-        this.phase = "done";
-        this.dateTimeLockedAt = now;
-      }
+      this.recordFull(result.digitLayout, weight, now);
       return;
     }
 
     if (this.phase === "done") return;
     if (this.phase !== "datetime") return;
     this.recordDateTime(result.digitLayout, weight, now);
+    if (this.value.locked && this.date.locked && this.time.locked) {
+      this.phase = "done";
+      this.dateTimeLockedAt = now;
+    }
+  }
+
+  addServerReading(
+    reading: {
+      valueRaw: string | null;
+      dateRaw: string | null;
+      timeRaw: string | null;
+      meridiem: "AM" | "PM" | null;
+      valueConfidence: number;
+      dateConfidence: number;
+      timeConfidence: number;
+    },
+    now: number,
+  ) {
+    if (this.phase === "done") return;
+    const entries = (raw: string | null, confidence: number) =>
+      raw
+        ? [...raw].map((char, index) => ({
+            char,
+            confidence: Math.max(0, Math.min(100, Math.round(confidence))),
+            x: index,
+          }))
+        : [];
+    const layout: SevenSegmentResult["digitLayout"] = {
+      value: reading.valueRaw && reading.valueConfidence >= 0.35
+        ? entries(reading.valueRaw, reading.valueConfidence * 100)
+        : [],
+      date: reading.dateRaw && reading.dateConfidence >= 0.25
+        ? entries(reading.dateRaw, reading.dateConfidence * 100)
+        : [],
+      time: reading.timeRaw && reading.timeConfidence >= 0.25
+        ? entries(reading.timeRaw, reading.timeConfidence * 100)
+        : [],
+      meridiem: reading.meridiem,
+    };
+    if (layout.value.length === 0 && layout.date.length === 0 && layout.time.length === 0) return;
+    const average =
+      (reading.valueConfidence + reading.dateConfidence + reading.timeConfidence) / 3;
+    this.recordFull(layout, frameWeight(60, average * 100), now);
+  }
+
+  private recordFull(
+    layout: SevenSegmentResult["digitLayout"],
+    weight: number,
+    now: number,
+  ) {
+    if (layout.value.length > 0) {
+      this.valueFrames.push({ layout, weight });
+      if (this.valueFrames.length > 8) this.valueFrames.shift();
+      const vote = voteField(this.valueFrames, "value");
+      if (vote) {
+        this.value.raw = normalizeValue(vote.raw);
+        this.value.confidence = vote.confidence;
+        this.recordVote(this.value, now, VALUE_LOCK_CONFIDENCE);
+      }
+    }
+    this.recordDateTime(layout, weight, now);
+    if (this.value.locked && this.phase === "value") {
+      this.phase = "datetime";
+      this.valueLockedAt = now;
+      this.datetimeDeadline = now + DATETIME_BUDGET_MS;
+    }
     if (this.value.locked && this.date.locked && this.time.locked) {
       this.phase = "done";
       this.dateTimeLockedAt = now;

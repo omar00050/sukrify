@@ -577,10 +577,11 @@
     "liveHoldSteady": "Hold steady",
     "liveMoveCloser": "Move closer",
     "liveAvoidReflection": "Avoid reflection",
-    "liveReading": "Reading…",
+    "liveReading": "Processing… hold your hand steady",
     "liveReady": "Ready",
     "liveQuality": "Frame quality",
-    "aiAdminTrace": "AI provider trace"
+    "aiAdminTrace": "AI provider trace",
+    "imageDecodeFailed": "Some photos could not be decoded. Export them as JPEG or retake the photo."
   },
   "Ocr": {
     "title": "Meter scan",
@@ -791,7 +792,20 @@
     "aiKeyCounts": "Success / failures",
     "aiOpenCodeDaily": "OpenCode usage per day",
     "aiDailyLimit": "Daily limit",
-    "date": "Date"
+    "date": "Date",
+    "aiHealthTitle": "Provider health",
+    "aiHealthDesc": "One tiny reachability check per configured key. No images and no keys are shown.",
+    "aiHealthButton": "Run health check",
+    "aiHealthRunning": "Checking…",
+    "aiHealthProvider": "Provider",
+    "aiHealthKey": "Key",
+    "aiHealthPresent": "Key present",
+    "aiHealthStatus": "Status",
+    "aiHealthLatency": "Latency",
+    "aiHealthCooldown": "Cooldown",
+    "aiHealthError": "The health check could not run.",
+    "aiHealthYes": "Yes",
+    "aiHealthNo": "No"
   },
   "AccountSettings": {
     "title": "Account settings",

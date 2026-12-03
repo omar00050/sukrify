@@ -1,0 +1,93 @@
+import type { AiReadingPayload } from "@/lib/ocr/ai-client";
+
+export interface ServerDecodeReading extends AiReadingPayload {
+  valueConfidence: number;
+  dateConfidence: number;
+  timeConfidence: number;
+  detection: "crop" | "bright-region" | "dark-region" | "full";
+  latencyMs: number;
+}
+
+export interface ServerDecodeResponse {
+  reading: ServerDecodeReading | null;
+  error?: "network" | "rate_limited" | "forbidden" | "http" | "image";
+}
+
+const MAX_CROP_SIDE = 900;
+const MAX_FULL_SIDE = 1280;
+
+async function prepareImage(blob: Blob, maxSide: number): Promise<string> {
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
+  } catch {
+    bitmap = null;
+  }
+  if (!bitmap) {
+    throw new Error("decode failed");
+  }
+  try {
+    const longest = Math.max(bitmap.width, bitmap.height);
+    const scale = longest > maxSide ? maxSide / longest : 1;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) throw new Error("canvas unavailable");
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+    if (!dataUrl.startsWith("data:image/jpeg;base64,")) throw new Error("encode failed");
+    return dataUrl;
+  } finally {
+    bitmap.close();
+  }
+}
+
+export async function requestServerDecode({
+  blob,
+  mode,
+  dateFormat,
+  signal,
+}: {
+  blob: Blob;
+  mode: "crop" | "full";
+  dateFormat: "MD" | "DM";
+  signal?: AbortSignal;
+}): Promise<ServerDecodeResponse> {
+  let image: string;
+  try {
+    image = await prepareImage(blob, mode === "crop" ? MAX_CROP_SIDE : MAX_FULL_SIDE);
+  } catch {
+    return { reading: null, error: "image" };
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8_000);
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const response = await fetch("/api/ocr/decode", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ image, mode, dateFormat }),
+      signal: controller.signal,
+    });
+    if (response.status === 429) return { reading: null, error: "rate_limited" };
+    if (response.status === 401 || response.status === 403) {
+      return { reading: null, error: "forbidden" };
+    }
+    if (!response.ok) return { reading: null, error: "http" };
+    const payload = (await response.json()) as { reading?: ServerDecodeReading | null };
+    return { reading: payload.reading ?? null };
+  } catch {
+    return { reading: null, error: "network" };
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
+}

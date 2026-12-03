@@ -2,6 +2,7 @@ import ranking from "@/lib/ocr/ai/model-ranking.json";
 import { buildOcrPrompt } from "@/lib/ocr/ai/prompt";
 import { validateAiAnswer } from "@/lib/ocr/ai/validate";
 import type { AiAttempt, AiFailureReason, AiProviderResult } from "@/lib/ocr/ai/types";
+import { resetAtFromResponse } from "@/lib/ocr/ai/provider-key-state";
 
 const MODELS_URL = "https://openrouter.ai/api/v1/models";
 const CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -29,6 +30,7 @@ let cache: ModelCache | null = null;
 const cooldowns = new Map<string, number>();
 let blockedUntil = 0;
 let blockedNotice = "";
+let dailyNoticeShownUntil = 0;
 
 function isZeroPrice(value: string | number | undefined): boolean {
   if (value == null) return false;
@@ -80,6 +82,7 @@ function classifyProviderError(status: number, message: string): {
   reason: AiFailureReason;
   notice?: string;
   blocked?: boolean;
+  daily?: boolean;
   cooldownMs?: number;
 } {
   const text = message.toLowerCase();
@@ -96,9 +99,10 @@ function classifyProviderError(status: number, message: string): {
     return {
       reason: "daily_limit",
       blocked: true,
+      daily: true,
       cooldownMs: COOLDOWN_BLOCK_MS,
       notice:
-        "OpenRouter reported that the daily free-model limit for this account was reached. The free OpenRouter step will be skipped until the limit resets.",
+        "OpenRouter daily limit reached. The free OpenRouter step will be skipped until the limit resets.",
     };
   }
   if (status === 429) return { reason: "rate_limited", cooldownMs: COOLDOWN_RATE_LIMIT_MS };
@@ -218,9 +222,24 @@ export async function tryOpenRouter({
         lastError = classified.reason;
         cooldowns.set(model.id, Date.now() + (classified.cooldownMs ?? COOLDOWN_FAILURE_MS));
         if (classified.blocked) {
-          blockedUntil = Date.now() + (classified.cooldownMs ?? COOLDOWN_BLOCK_MS);
-          blockedNotice = classified.notice ?? "";
-          notice = classified.notice;
+          if (classified.daily) {
+            const resetAt = resetAtFromResponse({
+              provider: "openrouter",
+              headers: response.headers,
+              body,
+              dailyLimit: true,
+            }).getTime();
+            blockedUntil = resetAt;
+            blockedNotice = "";
+            if (Date.now() >= dailyNoticeShownUntil) {
+              dailyNoticeShownUntil = resetAt;
+              notice = classified.notice;
+            }
+          } else {
+            blockedUntil = Date.now() + (classified.cooldownMs ?? COOLDOWN_BLOCK_MS);
+            blockedNotice = classified.notice ?? "";
+            notice = classified.notice;
+          }
         }
         await report({
           provider: "openrouter",
@@ -285,6 +304,7 @@ export function resetOpenRouterState() {
   cooldowns.clear();
   blockedUntil = 0;
   blockedNotice = "";
+  dailyNoticeShownUntil = 0;
 }
 
 export function resetOpenRouterCooldowns() {

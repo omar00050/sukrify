@@ -15,9 +15,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { DEFAULT_CAMERA_CROP, canvasToBlob, clampRect, type NormalizedRect } from "@/lib/ocr/canvas";
-import { computeObjectFitRect, quadBounds, type Quad } from "@/lib/ocr/geometry";
+import { computeObjectFitRect, expandQuad, quadBounds, type Quad } from "@/lib/ocr/geometry";
 import { LcdWorkerClient } from "@/lib/ocr/lcd-detector";
 import { decodeSevenSegmentFrame } from "@/lib/ocr/seven-segment-reader";
+import { requestServerDecode } from "@/lib/ocr/server-decode";
 import { parseMeterTime } from "@/lib/ocr/meter-parser";
 import { LiveReader, type LiveSnapshot } from "@/lib/ocr/live/reader";
 import type { GrayFrame } from "@/lib/ocr/live/fusion";
@@ -49,10 +50,26 @@ type LiveReading = {
   low: boolean;
 };
 
-const CAMERA_REQUEST = {
+const HIGH_RES = {
   width: { ideal: 3840 },
   height: { ideal: 2160 },
 } as const;
+const SAFE_RES = {
+  width: { ideal: 1920 },
+  height: { ideal: 1080 },
+} as const;
+const LOW_RES = {
+  width: { ideal: 1280 },
+  height: { ideal: 720 },
+} as const;
+
+function prefersHighResolution(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const cores = navigator.hardwareConcurrency ?? 4;
+  if (memory != null && memory < 6) return false;
+  return cores >= 6;
+}
 
 function formatClockLabel(
   time: { hour: number; minute: number; hasMeridiem: boolean } | null | undefined,
@@ -141,7 +158,7 @@ export function MeterCamera({
   capturedCount,
   dateFormat,
 }: {
-  onCapture: (blob: Blob, ocrBlob?: Blob) => void;
+  onCapture: (blob: Blob, ocrBlob?: Blob, fullBlob?: Blob) => void;
   capturedCount: number;
   dateFormat: DateFormat;
 }) {
@@ -171,6 +188,7 @@ export function MeterCamera({
   const audioContextRef = useRef<AudioContext | null>(null);
   const manualOverrideRef = useRef(false);
   const detectedQuadRef = useRef<Quad | null>(null);
+  const resolutionReducedRef = useRef(false);
 
   const [status, setStatus] = useState<CameraStatus>("starting");
   const [errorKind, setErrorKind] = useState<"permission" | "generic">("generic");
@@ -303,6 +321,7 @@ export function MeterCamera({
     setManualQuad(null);
     setDetectedQuad(null);
     detectedQuadRef.current = null;
+    resolutionReducedRef.current = false;
     resetLiveReader();
     stopStream();
 
@@ -312,24 +331,34 @@ export function MeterCamera({
         return;
       }
       let stream: MediaStream | null = null;
-      if (preferredDeviceId) {
+      const resolutions = prefersHighResolution()
+        ? [HIGH_RES, SAFE_RES, LOW_RES]
+        : [SAFE_RES, LOW_RES];
+      for (const resolution of resolutions) {
+        if (preferredDeviceId) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              video: { ...resolution, deviceId: { exact: preferredDeviceId } },
+            });
+            break;
+          } catch {
+            stream = null;
+          }
+        }
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: false,
-            video: {
-              ...CAMERA_REQUEST,
-              deviceId: { exact: preferredDeviceId },
-            },
+            video: { ...resolution, facingMode: { ideal: "environment" } },
           });
+          break;
         } catch {
           stream = null;
         }
       }
       if (!stream) {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { ...CAMERA_REQUEST, facingMode: { ideal: "environment" } },
-        });
+        setStatus("error");
+        return;
       }
       if (token !== cameraStartTokenRef.current) {
         stream.getTracks().forEach((track) => track.stop());
@@ -500,6 +529,22 @@ export function MeterCamera({
     return createImageBitmap(canvas);
   }
 
+  async function fullImageBlob(bitmap: ImageBitmap, maxSide = 1280): Promise<Blob> {
+    const longest = Math.max(bitmap.width, bitmap.height);
+    const scale = longest > maxSide ? maxSide / longest : 1;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) throw new Error("Canvas unavailable");
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, 0, 0, width, height);
+    return canvasToBlob(canvas);
+  }
+
   async function cropBitmap(
     bitmap: ImageBitmap,
     rect: NormalizedRect,
@@ -532,11 +577,13 @@ export function MeterCamera({
         null;
       let blob: Blob | null = null;
       let ocrBlob: Blob | null = null;
+      let fullBlob: Blob | null = null;
       if (quad) {
         const detector = detectorRef.current;
         if (detector) {
           try {
             const bitmap = await fullStillBitmap();
+            fullBlob = await fullImageBlob(bitmap);
             const warped = await detector.warpImage(bitmap, quad, 1000);
             blob = warped.blob;
             ocrBlob = warped.ocrBlob;
@@ -546,11 +593,13 @@ export function MeterCamera({
         }
         if (!blob) {
           const bitmap = await fullStillBitmap();
+          fullBlob = fullBlob ?? await fullImageBlob(bitmap);
           blob = await cropBitmap(bitmap, quadBounds(quad));
           ocrBlob = blob;
         }
       } else {
         const bitmap = await fullStillBitmap();
+        fullBlob = await fullImageBlob(bitmap);
         blob = await cropBitmap(bitmap, crop);
         ocrBlob = blob;
       }
@@ -560,7 +609,7 @@ export function MeterCamera({
         lastAutoAtRef.current = Date.now();
       }
       playCaptureFeedback();
-      onCapture(blob, ocrBlob ?? blob);
+      onCapture(blob, ocrBlob ?? blob, fullBlob ?? undefined);
       resetLiveReader();
       setLiveReading(null);
       setLiveGuidance("searching");
@@ -586,6 +635,9 @@ export function MeterCamera({
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) return;
+    const assistCanvas = document.createElement("canvas");
+    let serverInFlight: AbortController | null = null;
+    let lastServerAt = 0;
     const reader = readerRef.current;
     reader.reset(performance.now());
     liveLogRef.current = { value: false, date: false };
@@ -595,13 +647,16 @@ export function MeterCamera({
       setLiveReading(reading);
       setLiveGuidance(snapshot.guidance);
       setLiveQuality(snapshot.qualityScore);
-      if (process.env.NODE_ENV === "development") {
-        if (!liveLogRef.current.value && snapshot.valueLockedInMs != null) {
-          liveLogRef.current.value = true;
+      if (!liveLogRef.current.value && snapshot.valueLockedInMs != null) {
+        liveLogRef.current.value = true;
+        navigator.vibrate?.(60);
+        if (process.env.NODE_ENV === "development") {
           console.info(`[live-ocr] value locked in ${snapshot.valueLockedInMs} ms`);
         }
-        if (!liveLogRef.current.date && snapshot.dateTimeLockedInMs != null) {
-          liveLogRef.current.date = true;
+      }
+      if (!liveLogRef.current.date && snapshot.dateTimeLockedInMs != null) {
+        liveLogRef.current.date = true;
+        if (process.env.NODE_ENV === "development") {
           console.info(`[live-ocr] date/time locked in ${snapshot.dateTimeLockedInMs} ms`);
         }
       }
@@ -647,6 +702,21 @@ export function MeterCamera({
           { dateFormat, topRowOnly: kind === "top-row" },
         );
         decodeLatencyRef.current = performance.now() - started;
+        const video = videoRef.current;
+        if (
+          !resolutionReducedRef.current &&
+          video &&
+          video.videoWidth > 2200 &&
+          decodeLatencyRef.current > 220
+        ) {
+          resolutionReducedRef.current = true;
+          void videoTrack()
+            ?.applyConstraints({
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+            })
+            .catch(() => undefined);
+        }
         if (cancelled || manualOverrideRef.current) return;
         reader.addDecoded({
           result,
@@ -663,6 +733,65 @@ export function MeterCamera({
       } finally {
         decoding = false;
       }
+    }
+
+    async function maybeServerAssist(now: number) {
+      if (cancelled || manualOverrideRef.current) return;
+      if (now - lastServerAt < 550) return;
+      const snapshot = reader.snapshot();
+      if (snapshot.phase === "done" || snapshot.value.locked) return;
+      const quad = detectedQuadRef.current;
+      const video = videoRef.current;
+      if (!quad || !video || !canvas.width || !canvas.height) return;
+      const bounds = quadBounds(expandQuad(quad));
+      const sx = Math.max(0, Math.floor(bounds.x * canvas.width));
+      const sy = Math.max(0, Math.floor(bounds.y * canvas.height));
+      const sw = Math.min(canvas.width - sx, Math.max(8, Math.round(bounds.width * canvas.width)));
+      const sh = Math.min(canvas.height - sy, Math.max(8, Math.round(bounds.height * canvas.height)));
+      if (sw <= 0 || sh <= 0) return;
+      const scale = Math.min(1, 560 / Math.max(sw, sh));
+      assistCanvas.width = Math.max(1, Math.round(sw * scale));
+      assistCanvas.height = Math.max(1, Math.round(sh * scale));
+      const assistContext = assistCanvas.getContext("2d", { alpha: false });
+      if (!assistContext) return;
+      assistContext.imageSmoothingEnabled = true;
+      assistContext.imageSmoothingQuality = "high";
+      assistContext.drawImage(canvas, sx, sy, sw, sh, 0, 0, assistCanvas.width, assistCanvas.height);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        assistCanvas.toBlob(resolve, "image/jpeg", 0.8),
+      );
+      if (!blob || cancelled) return;
+      serverInFlight?.abort();
+      const controller = new AbortController();
+      serverInFlight = controller;
+      lastServerAt = now;
+      const response = await requestServerDecode({
+        blob,
+        mode: "crop",
+        dateFormat,
+        signal: controller.signal,
+      });
+      if (cancelled || controller.signal.aborted || manualOverrideRef.current) return;
+      const reading = response.reading;
+      if (!reading) return;
+      const timeRaw = reading.time
+        ? `${(Number(reading.time.slice(0, 2)) % 12) || 12}${reading.time.slice(3, 5)}`
+        : null;
+      reader.addServerReading(
+        {
+          valueRaw:
+            reading.special ?? (reading.value != null ? String(reading.value) : null),
+          dateRaw: reading.date ? reading.date.replace(/D/g, "") : null,
+          timeRaw,
+          meridiem: reading.ampm,
+          valueConfidence: reading.valueConfidence,
+          dateConfidence: reading.dateConfidence,
+          timeConfidence: reading.timeConfidence,
+        },
+        performance.now(),
+      );
+      publish(reader.snapshot());
+      void maybeAutoCapture(performance.now());
     }
 
     async function tick() {
@@ -738,6 +867,7 @@ export function MeterCamera({
             }
             lowStreakRef.current = 0;
             setShowTip(false);
+            void maybeServerAssist(now);
           } else {
             lastDecode = now;
             lowStreakRef.current += 1;
@@ -763,6 +893,7 @@ export function MeterCamera({
     void tick();
     return () => {
       cancelled = true;
+      serverInFlight?.abort();
       window.clearTimeout(timeout);
       void detectorRef.current?.reset().catch(() => undefined);
     };
