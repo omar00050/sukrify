@@ -69,7 +69,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       data-scroll-behavior="smooth"
       dir={localeDirection(locale)}
       suppressHydrationWarning
-      className={locale === "ar" ? "font-arabic" : "font-sans"}
     >
       <head>
         <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -92,7 +91,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           crossOrigin="anonymous"
         />
       </head>
-      <body className="min-h-dvh">
+      <body className={`min-h-dvh ${locale === "ar" ? "font-arabic" : "font-sans"}`}>
         <Providers locale={locale} messages={messages}>
           <div className="flex min-h-dvh flex-col">
             <SiteHeader />

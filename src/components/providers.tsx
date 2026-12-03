@@ -42,22 +42,28 @@ export function Providers({
   messages: AbstractIntlMessages;
 }) {
   return (
-    <NextIntlClientProvider locale={locale} messages={messages} timeZone="UTC">
-      <InstallProvider>
-      <SessionProvider refetchOnWindowFocus={false}>
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-          <TooltipProvider delayDuration={220}>
-            {children}
-            <Suspense fallback={null}>
-              <PageViewTracker />
-            </Suspense>
-            <ThemedToaster locale={locale} />
-            <ServiceWorkerManager />
-            <PushSubscriptionSync />
-          </TooltipProvider>
-        </ThemeProvider>
-      </SessionProvider>
-      </InstallProvider>
-    </NextIntlClientProvider>
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="system"
+      enableSystem
+      disableTransitionOnChange
+      storageKey="theme"
+    >
+      <NextIntlClientProvider locale={locale} messages={messages} timeZone="UTC">
+        <InstallProvider>
+          <SessionProvider refetchOnWindowFocus={false}>
+            <TooltipProvider delayDuration={220}>
+              {children}
+              <Suspense fallback={null}>
+                <PageViewTracker />
+              </Suspense>
+              <ThemedToaster locale={locale} />
+              <ServiceWorkerManager />
+              <PushSubscriptionSync />
+            </TooltipProvider>
+          </SessionProvider>
+        </InstallProvider>
+      </NextIntlClientProvider>
+    </ThemeProvider>
   );
 }

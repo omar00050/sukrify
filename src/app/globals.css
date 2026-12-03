@@ -72,7 +72,7 @@
 }
 
 .footer-wordmark.is-visible {
-  opacity: 0.13;
+  opacity: 0.2;
   transform: translateY(3%);
 }
 
@@ -81,18 +81,18 @@
 }
 
 .dark .footer-wordmark.is-visible {
-  opacity: 0.16;
+  opacity: 0.24;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .footer-wordmark {
     transition: none;
-    opacity: 0.13;
+    opacity: 0.2;
     transform: translateY(3%);
   }
 
   .dark .footer-wordmark {
-    opacity: 0.16;
+    opacity: 0.24;
   }
 }
 
