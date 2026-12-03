@@ -58,7 +58,7 @@ export function AccountSettingsPanel({
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `sokra-export-${new Date().toISOString().slice(0, 10)}.${format}`;
+      anchor.download = `sukrify-export-${new Date().toISOString().slice(0, 10)}.${format}`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();

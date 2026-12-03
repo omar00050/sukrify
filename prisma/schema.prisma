@@ -178,6 +178,7 @@ model AiUsage {
   imageHash String
   provider  String
   model     String   @default("")
+  keyIndex  Int      @default(0)
   count     Int      @default(1)
   success   Int      @default(0)
   latencyMs Int      @default(0)
@@ -188,4 +189,21 @@ model AiUsage {
   @@index([date])
   @@index([userId, imageHash, provider])
   @@index([provider, date])
+}
+
+model ProviderKeyState {
+  id           String    @id @default(cuid())
+  provider     String
+  model        String
+  keyIndex     Int       @default(0)
+  limitedAt    DateTime?
+  resetAt      DateTime?
+  reason       String?
+  lastUsedAt   DateTime?
+  successCount Int       @default(0)
+  failureCount Int       @default(0)
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([provider, model, keyIndex])
+  @@index([provider, resetAt])
 }

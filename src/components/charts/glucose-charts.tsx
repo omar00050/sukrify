@@ -201,7 +201,7 @@ export function GlucoseTrendChart({
         {points.length === 0 ? (
           <ChartEmpty />
         ) : (
-          <div id="sokra-glucose-chart" data-chart-export className="bg-card" dir="ltr">
+          <div id="sukrify-glucose-chart" data-chart-export className="bg-card" dir="ltr">
             <ResponsiveContainer width="100%" height={280}>
               <LineChart
                 data={points}

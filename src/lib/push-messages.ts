@@ -31,7 +31,7 @@ export function externalReadingAddedMessage(input: {
         : input.value != null
           ? `تمت إضافة قراءة ${formatValue(input.value, input.special ?? null, input.unit ?? "mg/dL")} بواسطة ${input.actorName} — بانتظار موافقتك.`
           : `تمت إضافة قراءة خارجية بواسطة ${input.actorName} — بانتظار موافقتك.`;
-    return { title: input.patientName, body, url: input.profileUrl, tag: "sokra-external", lang: "ar" };
+    return { title: input.patientName, body, url: input.profileUrl, tag: "sukrify-external", lang: "ar" };
   }
   const body =
     count > 1
@@ -39,7 +39,7 @@ export function externalReadingAddedMessage(input: {
       : input.value != null
         ? `${input.actorName} added a reading of ${formatValue(input.value, input.special ?? null, input.unit ?? "mg/dL")} — awaiting your approval.`
         : `${input.actorName} added an external reading — awaiting your approval.`;
-  return { title: input.patientName, body, url: input.profileUrl, tag: "sokra-external", lang: "en" };
+  return { title: input.patientName, body, url: input.profileUrl, tag: "sukrify-external", lang: "en" };
 }
 
 export function externalReadingChangedMessage(input: {
@@ -58,7 +58,7 @@ export function externalReadingChangedMessage(input: {
           ? `قام ${input.actorName} بتعديل قراءة خارجية — راجعها قبل الموافقة.`
           : `قام ${input.actorName} بحذف قراءة خارجية.`,
       url: input.profileUrl,
-      tag: "sokra-external",
+      tag: "sukrify-external",
       lang: "ar",
     };
   }
@@ -69,7 +69,7 @@ export function externalReadingChangedMessage(input: {
         ? `${input.actorName} edited an external reading — review it before approving.`
         : `${input.actorName} deleted an external reading.`,
     url: input.profileUrl,
-    tag: "sokra-external",
+    tag: "sukrify-external",
     lang: "en",
   };
 }
@@ -95,7 +95,7 @@ export function readingReviewedMessage(input: {
             ? `تم رفض ${count} من قراءاتك.`
             : "تم رفض قراءتك.",
       url: input.profileUrl,
-      tag: "sokra-review",
+      tag: "sukrify-review",
       lang: "ar",
     };
   }
@@ -110,7 +110,7 @@ export function readingReviewedMessage(input: {
           ? `Your ${count} readings were rejected.`
           : "Your reading was rejected.",
     url: input.profileUrl,
-    tag: "sokra-review",
+    tag: "sukrify-review",
     lang: "en",
   };
 }

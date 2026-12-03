@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
-const DISMISS_KEY = "sokra.push.prompt.dismissed";
+const DISMISS_KEY = "sukrify.push.prompt.dismissed";
 
 export function PushPrompt({ active }: { active: boolean }) {
   const t = useTranslations("Push");

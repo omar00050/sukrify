@@ -11,6 +11,7 @@ export interface LcdTrackResult {
 
 export interface LcdWarpResult {
   blob: Blob;
+  ocrBlob: Blob;
   width: number;
   height: number;
 }

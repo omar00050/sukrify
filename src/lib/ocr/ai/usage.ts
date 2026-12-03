@@ -1,4 +1,8 @@
 import { prisma } from "@/lib/db";
+import {
+  getProviderKeyStates,
+  type ProviderKeyStateRow,
+} from "@/lib/ocr/ai/provider-key-state";
 import type { AiAttempt } from "@/lib/ocr/ai/types";
 
 const locks = new Map<string, Promise<unknown>>();
@@ -39,6 +43,7 @@ export async function recordAiAttempt({
       imageHash,
       provider: attempt.provider,
       model: attempt.model,
+      keyIndex: attempt.keyIndex ?? 0,
       count: 1,
       success: attempt.success ? 1 : 0,
       latencyMs: Math.max(0, Math.round(attempt.latencyMs)),
@@ -155,6 +160,7 @@ export async function completeOpenCodeAttempt(
 export interface AiProviderStat {
   provider: string;
   model: string;
+  keyIndex: number;
   requests: number;
   successes: number;
   averageLatencyMs: number;
@@ -165,6 +171,7 @@ export interface AiUsageStats {
   windowDays: number;
   onDevice: { total: number; ok: number };
   providers: AiProviderStat[];
+  keyStates: ProviderKeyStateRow[];
   openCodeDaily: Array<{ date: string; count: number }>;
   openCodeLimit: number;
   usersAtOpenCodeLimit: number;
@@ -190,6 +197,7 @@ export async function getAiUsageStats({
       date: true,
       provider: true,
       model: true,
+      keyIndex: true,
       count: true,
       success: true,
       latencyMs: true,
@@ -202,6 +210,7 @@ export async function getAiUsageStats({
     {
       provider: string;
       model: string;
+      keyIndex: number;
       requests: number;
       successes: number;
       latencySum: number;
@@ -220,12 +229,13 @@ export async function getAiUsageStats({
       onDeviceOk += row.success;
       continue;
     }
-    const key = `${row.provider}\u0000${row.model}`;
+    const key = `${row.provider}\u0000${row.model}\u0000${row.keyIndex}`;
     let entry = providerMap.get(key);
     if (!entry) {
       entry = {
         provider: row.provider,
         model: row.model,
+        keyIndex: row.keyIndex,
         requests: 0,
         successes: 0,
         latencySum: 0,
@@ -252,6 +262,7 @@ export async function getAiUsageStats({
     .map((entry) => ({
       provider: entry.provider,
       model: entry.model,
+      keyIndex: entry.keyIndex,
       requests: entry.requests,
       successes: entry.successes,
       averageLatencyMs:
@@ -263,10 +274,13 @@ export async function getAiUsageStats({
     }))
     .sort((a, b) => b.requests - a.requests);
 
+  const keyStates = await getProviderKeyStates();
+
   return {
     windowDays: days,
     onDevice: { total: onDeviceTotal, ok: onDeviceOk },
     providers,
+    keyStates,
     openCodeDaily: [...openCodeDaily.entries()]
       .map(([date, count]) => ({ date, count }))
       .sort((a, b) => (a.date < b.date ? 1 : -1))

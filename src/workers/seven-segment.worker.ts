@@ -13,6 +13,7 @@ scope.onmessage = (event: MessageEvent) => {
     data?: ArrayBuffer;
     debug?: boolean;
     dateFormat?: "MD" | "DM";
+    topRowOnly?: boolean;
   };
   if (
     typeof payload?.id !== "number" ||
@@ -30,7 +31,10 @@ scope.onmessage = (event: MessageEvent) => {
       height: payload.height,
       data: gray,
     },
-    { dateFormat: payload.dateFormat === "DM" ? "DM" : "MD" },
+    {
+      dateFormat: payload.dateFormat === "DM" ? "DM" : "MD",
+      topRowOnly: Boolean(payload.topRowOnly),
+    },
   );
   if (!payload.debug) {
     result.debug = {

@@ -39,8 +39,17 @@ const publicAssets = [
   "/icons/icon-512.png",
   "/icons/maskable-192.png",
   "/icons/maskable-512.png",
-  "/logo.svg",
-  "/logo-mark.svg",
+  "/brand/logo-en-light@1x.png",
+  "/brand/logo-en-dark@1x.png",
+  "/brand/logo-ar-light@1x.png",
+  "/brand/logo-ar-dark@1x.png",
+  "/brand/logo-en-light@2x.png",
+  "/brand/logo-en-dark@2x.png",
+  "/brand/logo-ar-light@2x.png",
+  "/brand/logo-ar-dark@2x.png",
+  "/brand/logo-mark@1x.png",
+  "/brand/logo-mark@2x.png",
+  "/icons/badge-72.png",
   "/offline.html",
   "/fonts/IBMPlexSansArabic-Regular.ttf",
   "/fonts/IBMPlexSansArabic-Medium.ttf",
@@ -67,11 +76,11 @@ const runtimeAssets = [
 
 export function renderServiceWorker(template, { version, precache }) {
   const rendered = template
-    .replaceAll("__SOKRA_VERSION__", version)
-    .replaceAll("__SOKRA_PRECACHE__", JSON.stringify(precache, null, 2))
-    .replaceAll("__SOKRA_CACHEABLE_NAVIGATIONS__", JSON.stringify(CACHEABLE_NAVIGATIONS));
-  if (/__SOKRA_/.test(rendered)) {
-    throw new Error("Service worker template still contains __SOKRA_ placeholders");
+    .replaceAll("__sukrify_VERSION__", version)
+    .replaceAll("__sukrify_PRECACHE__", JSON.stringify(precache, null, 2))
+    .replaceAll("__sukrify_CACHEABLE_NAVIGATIONS__", JSON.stringify(CACHEABLE_NAVIGATIONS));
+  if (/__sukrify_/.test(rendered)) {
+    throw new Error("Service worker template still contains __sukrify_ placeholders");
   }
   return rendered;
 }

@@ -118,7 +118,7 @@ export function finalizeFreeReading(
 
 export async function collectFreeReading({
   openRouterKey,
-  geminiKey,
+  geminiKeys,
   imageDataUrl,
   dateFormat = "MD",
   appUrl,
@@ -127,7 +127,7 @@ export async function collectFreeReading({
   maxCandidates = MAX_CANDIDATES,
 }: {
   openRouterKey: string;
-  geminiKey: string;
+  geminiKeys: string[];
   imageDataUrl: string;
   dateFormat?: "MD" | "DM";
   appUrl?: string;
@@ -135,6 +135,7 @@ export async function collectFreeReading({
   onAttempt?: (attempt: AiAttempt) => void | Promise<void>;
   maxCandidates?: number;
 }): Promise<FreeReadingResult> {
+  const candidateKeys = geminiKeys.map((key) => key.trim()).filter(Boolean);
   const candidates: Candidate[] = [];
   const attempts: AiAttempt[] = [];
   let notice: string | undefined;
@@ -161,7 +162,7 @@ export async function collectFreeReading({
       });
     }
   }
-  const geminiIds = new Set(geminiKey ? GEMINI_MODELS : []);
+  const geminiIds = new Set(candidateKeys.length ? GEMINI_MODELS : []);
   const sources: Array<{ provider: "openrouter" | "gemini"; id: string }> = [];
   const seen = new Set<string>();
   for (const entry of getRankingSourceOrder()) {
@@ -186,7 +187,7 @@ export async function collectFreeReading({
       seen.add(key);
     }
   }
-  for (const model of geminiKey ? GEMINI_MODELS : []) {
+  for (const model of candidateKeys.length ? GEMINI_MODELS : []) {
     const key = `gemini:${model}`;
     if (!seen.has(key)) {
       sources.push({ provider: "gemini", id: model });
@@ -220,12 +221,13 @@ export async function collectFreeReading({
       continue;
     }
     const result = await tryGemini({
-      apiKey: geminiKey,
+      apiKeys: candidateKeys,
       imageDataUrl,
       dateFormat,
       onlyModels: [source.id],
       onAttempt: log,
     });
+    if (result.notice && !notice) notice = result.notice;
     if (result.reading) {
       candidates.push({ reading: result.reading, model: source.id });
     }

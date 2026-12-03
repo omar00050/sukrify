@@ -91,7 +91,7 @@ export function PdfExportButton({
           targetLabel,
           noDataLabel: tCharts("noData"),
         }),
-        fetchAsDataUrl("/icons/icon-512.png"),
+        fetchAsDataUrl("/brand/logo-en-light@2x.png"),
       ]);
 
       const statusLabels = STATUS_ORDER.reduce(
@@ -166,7 +166,7 @@ export function PdfExportButton({
         displayName.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 36) ||
         "profile";
       anchor.href = url;
-      anchor.download = `sokra-${safeName}-${formatDate(range.from, "en", timeZone, {
+      anchor.download = `sukrify-${safeName}-${formatDate(range.from, "en", timeZone, {
         year: "numeric",
         month: "2-digit",
         day: "2-digit",

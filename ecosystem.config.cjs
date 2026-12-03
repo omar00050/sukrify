@@ -1,8 +1,8 @@
 module.exports = {
   apps: [
     {
-      name: "sokra",
-      cwd: "/var/www/sokra",
+      name: "sukrify",
+      cwd: "/var/www/sukrify",
       script: "dist-server/server.cjs",
       interpreter: "node",
       exec_mode: "fork",

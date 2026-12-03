@@ -926,7 +926,7 @@ function findSupplementaryFields(
 
 export function decodeSevenSegment(
   frame: GrayFrame,
-  { dateFormat = "MD" }: { dateFormat?: DateFormat } = {},
+  { dateFormat = "MD", topRowOnly = false }: { dateFormat?: DateFormat; topRowOnly?: boolean } = {},
 ): SevenSegmentResult {
   const { width, height, data } = frame;
   const emptyDebug: SevenSegmentDebug = {
@@ -1018,6 +1018,31 @@ export function decodeSevenSegment(
   }
 
   const decodedLines = lines.map((line) => ({ line, ...decodeLine(denoised, width, line) }));
+  if (topRowOnly) {
+    const supplementary = findSupplementaryFields(denoised, width, decodedLines, dateFormat);
+    const dateParsed = parseMeterDate(supplementary.dateRaw, dateFormat);
+    let timeRaw = supplementary.timeRaw;
+    let timeParsed = parseMeterTime(timeRaw);
+    if (!timeParsed && supplementary.timeRaw && supplementary.meridiem) {
+      timeRaw = `${supplementary.timeRaw} ${supplementary.meridiem}`;
+      timeParsed = parseMeterTime(timeRaw);
+    }
+    return {
+      ...empty,
+      date: dateParsed,
+      dateRaw: supplementary.dateRaw,
+      dateConfidence: supplementary.dateConfidence,
+      time: timeParsed,
+      timeRaw,
+      timeConfidence: supplementary.timeConfidence,
+      meridiem: supplementary.meridiem,
+      confidence: Math.min(
+        supplementary.dateConfidence || 0,
+        supplementary.timeConfidence || 0,
+      ),
+      debug: { binary: { width, height, data: binary }, boxes: [], lines: debugLines },
+    };
+  }
   const debugRejected: RejectedBox[] = decodedLines.flatMap((decoded) =>
     decoded.rejected.map((candidate) => ({
       x: candidate.box.x / width,

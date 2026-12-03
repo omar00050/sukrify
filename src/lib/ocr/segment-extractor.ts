@@ -1,11 +1,16 @@
-import { inferMeterDate } from "@/lib/ocr/meter-parser";
+import { inferMeterDate, parseMeterTime } from "@/lib/ocr/meter-parser";
 import { decodeSevenSegmentFrame } from "@/lib/ocr/seven-segment-reader";
+import type { SevenSegmentResult } from "@/lib/ocr/seven-segment/decoder";
 import type {
   OcrDebug,
   OcrWarning,
   ReadingExtraction,
   ReadingExtractorInput,
 } from "@/lib/ocr/types";
+
+const MAX_ANALYSIS_SIDE = 1200;
+
+const TOP_BAND = 0.22;
 
 function grayFromImageData(image: ImageData): Uint8Array {
   const gray = new Uint8Array(image.width * image.height);
@@ -49,7 +54,12 @@ async function blobToGray(blob: Blob): Promise<{
   const bitmap = await createImageBitmap(blob);
   try {
     const longest = Math.max(bitmap.width, bitmap.height);
-    const scale = longest > 1200 ? 1200 / longest : longest < 540 ? 540 / longest : 1;
+    const scale =
+      longest > MAX_ANALYSIS_SIDE
+        ? MAX_ANALYSIS_SIDE / longest
+        : longest < 540
+          ? 540 / longest
+          : 1;
     const width = Math.max(1, Math.round(bitmap.width * scale));
     const height = Math.max(1, Math.round(bitmap.height * scale));
     const canvas = document.createElement("canvas");
@@ -71,18 +81,79 @@ async function blobToGray(blob: Blob): Promise<{
   }
 }
 
+interface TopRowRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function topRowRegion(): TopRowRegion {
+  return { x: 0, y: 0, width: 1, height: TOP_BAND };
+}
+
+function cropGray(
+  gray: Uint8Array,
+  width: number,
+  height: number,
+  region: TopRowRegion,
+): { data: Uint8Array; width: number; height: number } {
+  const x = Math.max(0, Math.floor(region.x * width));
+  const y = Math.max(0, Math.floor(region.y * height));
+  const right = Math.min(width, Math.ceil((region.x + region.width) * width));
+  const bottom = Math.min(height, Math.ceil((region.y + region.height) * height));
+  const cropWidth = Math.max(1, right - x);
+  const cropHeight = Math.max(1, bottom - y);
+  const data = new Uint8Array(cropWidth * cropHeight);
+  for (let row = 0; row < cropHeight; row += 1) {
+    const source = (y + row) * width + x;
+    data.set(gray.subarray(source, source + cropWidth), row * cropWidth);
+  }
+  return { data, width: cropWidth, height: cropHeight };
+}
+
+function upscaleGrayBilinear(
+  data: Uint8Array,
+  width: number,
+  height: number,
+): { data: Uint8Array; width: number; height: number } {
+  const factor = Math.min(3, Math.max(2, 2400 / Math.max(1, width)));
+  const targetWidth = Math.round(width * factor);
+  const targetHeight = Math.round(height * factor);
+  if (targetWidth > 3200) {
+    return { data, width, height };
+  }
+  const output = new Uint8Array(targetWidth * targetHeight);
+  for (let y = 0; y < targetHeight; y += 1) {
+    const sourceY = Math.min(height - 1, Math.max(0, (y + 0.5) / factor - 0.5));
+    const y0 = Math.floor(sourceY);
+    const y1 = Math.min(height - 1, y0 + 1);
+    const fy = sourceY - y0;
+    for (let x = 0; x < targetWidth; x += 1) {
+      const sourceX = Math.min(width - 1, Math.max(0, (x + 0.5) / factor - 0.5));
+      const x0 = Math.floor(sourceX);
+      const x1 = Math.min(width - 1, x0 + 1);
+      const fx = sourceX - x0;
+      const top = data[y0 * width + x0]! * (1 - fx) + data[y0 * width + x1]! * fx;
+      const bottom = data[y1 * width + x0]! * (1 - fx) + data[y1 * width + x1]! * fx;
+      output[y * targetWidth + x] = Math.round(top * (1 - fy) + bottom * fy);
+    }
+  }
+  return { data: output, width: targetWidth, height: targetHeight };
+}
+
 export async function extractSevenSegment({
   image,
   timeZone,
   signal,
   dateFormat = "MD",
+  detailImage,
   onProgress,
 }: ReadingExtractorInput): Promise<ReadingExtraction> {
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   onProgress?.({ stage: "preparing", progress: 0.08 });
   const frame = await blobToGray(image);
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-
   onProgress?.({ stage: "scanning", progress: 0.24 });
   const { result } = await decodeSevenSegmentFrame(
     frame.gray,
@@ -93,17 +164,81 @@ export async function extractSevenSegment({
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   onProgress?.({ stage: "parsing", progress: 0.62 });
 
+  let date = result.date;
+  let dateRaw = result.dateRaw;
+  let dateConfidence = result.dateConfidence;
+  let time = result.time;
+  let timeRaw = result.timeRaw;
+  let timeConfidence = result.timeConfidence;
+  let meridiem = result.meridiem;
+
+  try {
+    const region = topRowRegion();
+    if (region.width >= 0.08 && region.height >= 0.02) {
+      const topFrame = detailImage ? await blobToGray(detailImage) : frame;
+      const crop = cropGray(topFrame.gray, topFrame.width, topFrame.height, region);
+      const upscaled = upscaleGrayBilinear(crop.data, crop.width, crop.height);
+      const topRow = await decodeSevenSegmentFrame(
+        upscaled.data,
+        upscaled.width,
+        upscaled.height,
+        { dateFormat, topRowOnly: true },
+      );
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      const top = topRow.result;
+      const dateLow = !date || dateConfidence < 45;
+      if (top.date && dateLow) {
+        date = top.date;
+        dateRaw = top.dateRaw;
+        dateConfidence = top.dateConfidence;
+      }
+      const mainMeridiem = Boolean(time?.hasMeridiem) || Boolean(meridiem);
+      const topMeridiem = Boolean(top.time?.hasMeridiem) || Boolean(top.meridiem);
+      const timeLow = !time || timeConfidence < 45;
+      const ambiguousTime =
+        !time || (!time.hasMeridiem && time.hour >= 1 && time.hour <= 12);
+      const topTimeConclusive =
+        Boolean(top.time) &&
+        (topMeridiem || (top.time !== null && (top.time.hour > 12 || top.time.hour === 0)));
+      let useTopTime = false;
+      if (top.time) {
+        if (!time) useTopTime = topTimeConclusive;
+        else if (ambiguousTime && topMeridiem) useTopTime = true;
+        else if (timeLow && topMeridiem) useTopTime = true;
+      }
+      if (useTopTime) {
+        time = top.time;
+        timeRaw = top.timeRaw;
+        timeConfidence = top.timeConfidence;
+        meridiem = top.meridiem ?? meridiem;
+      } else if (!meridiem && top.meridiem) {
+        meridiem = top.meridiem;
+        if (time && !time.hasMeridiem) {
+          const combined = parseMeterTime(`${timeRaw} ${top.meridiem}`);
+          if (combined) {
+            time = combined;
+            timeRaw = `${timeRaw} ${top.meridiem}`;
+          }
+        }
+      }
+    }
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    console.warn("[ocr] Top-row pass failed", error);
+  }
+  onProgress?.({ stage: "parsing", progress: 0.7 });
+
   const warnings: OcrWarning[] = [];
   if (result.value == null && !result.special) warnings.push("value_missing");
-  if (!result.date) warnings.push("date_missing");
-  if (!result.time) warnings.push("time_missing");
-  if (result.time && !result.time.hasMeridiem) warnings.push("time_without_meridiem");
+  if (!date) warnings.push("date_missing");
+  if (!time) warnings.push("time_missing");
+  if (time && !time.hasMeridiem) warnings.push("time_without_meridiem");
   if (result.confidence < 55) warnings.push("low_confidence");
 
   let measuredAt: string | null = null;
   let dateAssumedYear = false;
-  if (result.date && result.time) {
-    const inferred = inferMeterDate(result.date, result.time, timeZone);
+  if (date && time) {
+    const inferred = inferMeterDate(date, time, timeZone);
     measuredAt = inferred.measuredAt.toISOString();
     dateAssumedYear = inferred.assumedYear;
     if (dateAssumedYear) warnings.push("year_assumed");
@@ -131,12 +266,13 @@ export async function extractSevenSegment({
     confidence: result.confidence,
     fields: {
       value: { raw: result.valueRaw, confidence: result.valueConfidence },
-      date: { raw: result.dateRaw, confidence: result.dateConfidence },
+      date: { raw: dateRaw, confidence: dateConfidence },
       time: {
-        raw: result.meridiem && result.timeRaw && !/[AP]M$/i.test(result.timeRaw)
-          ? `${result.timeRaw} ${result.meridiem}`
-          : result.timeRaw,
-        confidence: result.timeConfidence,
+        raw:
+          meridiem && timeRaw && !/[AP]M$/i.test(timeRaw)
+            ? `${timeRaw} ${meridiem}`
+            : timeRaw,
+        confidence: timeConfidence,
       },
     },
     warnings,

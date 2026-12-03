@@ -126,16 +126,16 @@ async function seedReadings(
 }
 
 async function main() {
-  const passwordHash = bcrypt.hashSync("SokraDemo!2026", 12);
+  const passwordHash = bcrypt.hashSync("SukrifyDemo!2026", 12);
   const user = await prisma.user.upsert({
-    where: { email: "demo@sokra.app" },
+    where: { email: "demo@sukrify.com" },
     update: {
       name: "Demo User",
       passwordHash,
       locale: "ar",
     },
     create: {
-      email: "demo@sokra.app",
+      email: "demo@sukrify.com",
       name: "Demo User",
       passwordHash,
       locale: "ar",
@@ -203,7 +203,7 @@ async function main() {
     console.log(`Seeded Youssef Omar with ${count} readings.`);
   }
 
-  console.log("Demo login: demo@sokra.app / SokraDemo!2026");
+  console.log("Demo login: demo@sukrify.com / SukrifyDemo!2026");
 }
 
 main()

@@ -46,10 +46,10 @@ describe("service worker cache policy", () => {
       "/dashboard",
       "/offline.html",
     ]);
-    expect(isCacheableNavigation(new URL("https://sokra.app/about"))).toBe(true);
-    expect(isCacheableNavigation(new URL("https://sokra.app/about?lang=en"))).toBe(true);
-    expect(isCacheableNavigation(new URL("https://sokra.app/dashboard"))).toBe(true);
-    expect(isCacheableNavigation(new URL("https://sokra.app/dashboard?lang=en"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/about"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/about?lang=en"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/dashboard"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/dashboard?lang=en"))).toBe(true);
   });
 
   it("never stores /profile/*, /admin/*, /login, /signup, or dashboard pages with data", () => {
@@ -63,10 +63,10 @@ describe("service worker cache policy", () => {
       "/signup",
       "/settings",
     ]) {
-      expect(isCacheableNavigation(new URL(`https://sokra.app${pathname}`))).toBe(false);
+      expect(isCacheableNavigation(new URL(`https://sukrify.app${pathname}`))).toBe(false);
     }
-    expect(isCacheableNavigation(new URL("https://sokra.app/dashboard?patient=abc"))).toBe(false);
-    expect(isCacheableNavigation(new URL("https://sokra.app/dashboard?_rsc=1"))).toBe(false);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/dashboard?patient=abc"))).toBe(false);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/dashboard?_rsc=1"))).toBe(false);
     expect(template).toContain("mayContainUserData(url)");
     expect(template).not.toContain("await cache.put(request, response.clone());\n            }\n            return response;\n          } catch {\n            const cached = await caches.match(request, { ignoreSearch: false });");
   });
@@ -74,7 +74,7 @@ describe("service worker cache policy", () => {
   it("fetches the install shell without credentials and clears page caches", () => {
     expect(template).toContain('credentials: "omit"');
     expect(template).toContain('event.data.type === "CLEAR_PAGE_CACHES"');
-    expect(template).toContain('key.startsWith("sokra-pages-")');
+    expect(template).toContain('key.startsWith("sukrify-pages-")');
     expect(template).toContain("isCacheableNavigation(url) && !mayContainUserData(url)");
   });
 
@@ -101,18 +101,18 @@ describe("service worker cache policy", () => {
 });
 
 describe("generated service worker", () => {
-  it("has no leftover __SOKRA_ placeholders", () => {
+  it("has no leftover __sukrify_ placeholders", () => {
     const template = readFileSync(path.join(process.cwd(), "scripts", "sw-template.js"), "utf8");
     const rendered = renderServiceWorker(template, {
       version: "test-build-123",
       precache: ["/icons/icon-192.png", "/offline.html"],
     });
     expect(rendered).toContain("test-build-123");
-    expect(rendered).not.toContain("__SOKRA_");
+    expect(rendered).not.toContain("__sukrify_");
 
     const publicWorker = path.join(process.cwd(), "public", "sw.js");
     if (existsSync(publicWorker)) {
-      expect(readFileSync(publicWorker, "utf8")).not.toContain("__SOKRA_");
+      expect(readFileSync(publicWorker, "utf8")).not.toContain("__sukrify_");
     }
   });
 });

@@ -114,6 +114,6 @@ export function enforceRateLimit(
 }
 
 export function getRequestClientId(request: Request): string | null {
-  const value = request.headers.get("x-sokra-client-id");
+  const value = request.headers.get("x-sukrify-client-id");
   return value && /^[a-zA-Z0-9_-]{8,80}$/.test(value) ? value : null;
 }

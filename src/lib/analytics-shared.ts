@@ -1,5 +1,5 @@
-export const UTM_COOKIE = "sokra_utm";
-export const VISIT_SESSION_COOKIE = "sokra_sid";
+export const UTM_COOKIE = "sukrify_utm";
+export const VISIT_SESSION_COOKIE = "sukrify_sid";
 
 export const UTM_KEYS = [
   "utm_source",

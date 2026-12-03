@@ -130,7 +130,7 @@ export function ContributorAccessSection({
     if (!qr) return;
     const anchor = document.createElement("a");
     anchor.href = qr;
-    anchor.download = `sokra-contribute-${patient.displayName
+    anchor.download = `sukrify-contribute-${patient.displayName
       .replace(/[^a-zA-Z0-9\u0600-\u06FF-]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .toLowerCase() || "patient"}.png`;

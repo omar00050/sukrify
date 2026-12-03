@@ -2,12 +2,17 @@ import type { Metadata } from "next";
 import { seoFor, SEO_PAGES, type SeoPage } from "@/content/seo";
 import type { AppLocale } from "@/lib/dates";
 
-export const SITE_NAME = "Sokra";
+export const SITE_NAME = "Sukrify";
+export const SITE_NAME_AR = "سُكريفاي";
 export const ORGANIZATION_NAME = "DevXor Team";
 export const ORGANIZATION_URL = "https://www.devxor.team";
 export const AUTHOR_NAME = "Omar Farghaly";
 export const AUTHOR_URL = "https://farghaly.dev";
-export const OG_IMAGE_VERSION = "2";
+export const OG_IMAGE_VERSION = "sukrify-1";
+
+export function siteName(locale: AppLocale): string {
+  return locale === "ar" ? SITE_NAME_AR : SITE_NAME;
+}
 
 export function getSiteUrl(): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
@@ -25,12 +30,10 @@ function languageUrl(path: string, locale: AppLocale): string {
   return absoluteUrl(`${path}${separator}lang=en`);
 }
 
-function imageUrl(page: SeoPage, locale: AppLocale): string {
-  return ogImageUrl(page, locale);
-}
-
 export function ogImageUrl(page: SeoPage, locale: AppLocale): string {
-  return absoluteUrl(`/og/${locale}/${page}.png?v=${OG_IMAGE_VERSION}`);
+  return absoluteUrl(
+    `/og?page=${encodeURIComponent(page)}&lang=${locale}&v=${encodeURIComponent(OG_IMAGE_VERSION)}`,
+  );
 }
 
 export function buildPageMetadata({
@@ -43,9 +46,10 @@ export function buildPageMetadata({
   index?: boolean;
 }): Metadata {
   const descriptor = seoFor(page, locale);
-  const fullTitle = `${descriptor.title} | ${SITE_NAME}`;
+  const name = siteName(locale);
+  const fullTitle = `${descriptor.title} | ${name}`;
   const canonical = languageUrl(descriptor.path, locale);
-  const image = imageUrl(page, locale);
+  const image = ogImageUrl(page, locale);
 
   return {
     title: descriptor.title,
@@ -62,7 +66,7 @@ export function buildPageMetadata({
     openGraph: {
       type: "website",
       url: canonical,
-      siteName: SITE_NAME,
+      siteName: name,
       title: fullTitle,
       description: descriptor.description,
       locale: locale === "ar" ? "ar_EG" : "en_US",
@@ -108,17 +112,21 @@ export function structuredData() {
     "@id": `${base}/#website`,
     url: app,
     name: SITE_NAME,
+    alternateName: SITE_NAME_AR,
     inLanguage: ["ar", "en"],
     publisher: { "@id": `${ORGANIZATION_URL}/#organization` },
   };
-  const webApplication = {
-    "@type": "WebApplication",
-    "@id": `${base}/#webapplication`,
+  const software = {
+    "@type": "SoftwareApplication",
+    "@id": `${base}/#software`,
     name: SITE_NAME,
+    alternateName: SITE_NAME_AR,
     url: app,
     description: seoFor("home", "en").description,
     applicationCategory: "HealthApplication",
+    applicationSubCategory: "Diabetes tracking",
     operatingSystem: "Web, Android, iOS (PWA)",
+    browserRequirements: "Requires JavaScript and a modern browser.",
     inLanguage: ["ar", "en"],
     isAccessibleForFree: true,
     offers: {
@@ -126,12 +134,51 @@ export function structuredData() {
       price: "0",
       priceCurrency: "USD",
     },
+    publisher: { "@id": `${ORGANIZATION_URL}/#organization` },
     creator: { "@id": `${ORGANIZATION_URL}/#organization` },
   };
 
   return {
     "@context": "https://schema.org",
-    "@graph": [organization, website, webApplication],
+    "@graph": [organization, website, software],
+  };
+}
+
+export function breadcrumbStructuredData(page: SeoPage, locale: AppLocale) {
+  const descriptor = seoFor(page, locale);
+  if (descriptor.path === "/") return null;
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      {
+        "@type": "ListItem",
+        position: 1,
+        name: siteName(locale),
+        item: languageUrl("/", locale),
+      },
+      {
+        "@type": "ListItem",
+        position: 2,
+        name: descriptor.title,
+        item: languageUrl(descriptor.path, locale),
+      },
+    ],
+  };
+}
+
+export function faqStructuredData(items: Array<{ question: string; answer: string }>) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: items.map((item) => ({
+      "@type": "Question",
+      name: item.question,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: item.answer,
+      },
+    })),
   };
 }
 

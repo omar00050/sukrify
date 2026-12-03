@@ -49,6 +49,11 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        brand: {
+          navy: "var(--brand-navy)",
+          teal: "var(--brand-teal)",
+          blue: "var(--brand-blue)",
+        },
         status: {
           veryLow: "var(--status-very-low)",
           low: "var(--status-low)",
@@ -67,8 +72,8 @@ const config: Config = {
         "2xl": "calc(var(--radius) + 8px)",
       },
       boxShadow: {
-        soft: "0 1px 2px rgba(15, 42, 38, 0.04), 0 12px 32px -20px rgba(15, 42, 38, 0.18)",
-        lift: "0 2px 4px rgba(15, 42, 38, 0.05), 0 24px 48px -24px rgba(15, 42, 38, 0.24)",
+        soft: "0 1px 2px rgba(0, 36, 108, 0.05), 0 12px 32px -20px rgba(0, 36, 108, 0.2)",
+        lift: "0 2px 4px rgba(0, 36, 108, 0.06), 0 24px 48px -24px rgba(0, 36, 108, 0.26)",
       },
       keyframes: {
         "fade-up": {

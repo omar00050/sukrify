@@ -24,7 +24,7 @@ export function ServiceWorkerManager() {
       if (updateToastShown.current) return;
       updateToastShown.current = true;
       toast(t("updateAvailable"), {
-        id: "sokra-sw-update",
+        id: "sukrify-sw-update",
         duration: Infinity,
         action: {
           label: t("refresh"),

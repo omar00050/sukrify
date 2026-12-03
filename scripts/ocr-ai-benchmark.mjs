@@ -34,6 +34,7 @@ fs.writeFileSync(
   [
     'export { getFreeVisionModels, tryOpenRouter, resetOpenRouterState, resetOpenRouterCooldowns } from "@/lib/ocr/ai/openrouter";',
     'export { GEMINI_MODELS, tryGemini, resetGeminiCooldowns } from "@/lib/ocr/ai/gemini";',
+    'export { setProviderKeyStatePersistence } from "@/lib/ocr/ai/provider-key-state";',
     'export { tryOpenCode } from "@/lib/ocr/ai/opencode";',
     'export { collectFreeReading } from "@/lib/ocr/ai/free";',
     'export { evaluateAiDateCheck } from "@/lib/ocr/ai-date-check";',
@@ -46,10 +47,12 @@ await build({
   format: "esm",
   platform: "node",
   alias: { "@": path.join(ROOT, "src") },
+  external: ["@prisma/client"],
   outfile: providersPath,
   logLevel: "silent",
 });
 const providers = await import(pathToFileURL(providersPath).href);
+providers.setProviderKeyStatePersistence(false);
 
 const labels = JSON.parse(
   fs.readFileSync(path.join(ROOT, "tests/fixtures/meter/real/labels.json"), "utf8"),
@@ -149,7 +152,8 @@ const warps = await page.evaluate(async (items) => {
     for (let index = 0; index < bytes.length; index += 0x8000) {
       binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
     }
-    const warpImage = await createImageBitmap(warp.blob);
+    const ocrBlob = warp.ocrBlob ?? warp.blob;
+    const warpImage = await createImageBitmap(ocrBlob);
     const canvas = new OffscreenCanvas(warpImage.width, warpImage.height);
     const context = canvas.getContext("2d");
     context.drawImage(warpImage, 0, 0);
@@ -226,6 +230,9 @@ function score(photo, reading) {
   const time = reading?.time
     ? `${String(reading.time.hour).padStart(2, "0")}:${String(reading.time.minute).padStart(2, "0")}`
     : null;
+  const expectedMeridiem = photo.time
+    ? String(photo.time).match(/(AM|PM)/i)?.[1]?.toUpperCase() ?? null
+    : null;
   const valueOk = photo.special
     ? reading?.special === photo.special
     : reading?.value === photo.value;
@@ -233,6 +240,7 @@ function score(photo, reading) {
     value: valueOk,
     date: photo.date ? date === photo.date : null,
     time: photo.time ? time === normalizeTime(photo.time) : null,
+    ampm: expectedMeridiem ? reading?.time?.meridiem === expectedMeridiem : null,
     failure: !reading,
   };
 }
@@ -246,6 +254,8 @@ function emptyBucket(label) {
     dateTotal: 0,
     timeOk: 0,
     timeTotal: 0,
+    ampmOk: 0,
+    ampmTotal: 0,
     full: 0,
     failures: 0,
     latencySum: 0,
@@ -265,6 +275,10 @@ function add(bucket, outcome, attempts) {
     bucket.timeTotal += 1;
     if (outcome.time) bucket.timeOk += 1;
   }
+  if (outcome.ampm != null) {
+    bucket.ampmTotal += 1;
+    if (outcome.ampm) bucket.ampmOk += 1;
+  }
   if (outcome.value && (outcome.date == null || outcome.date) && (outcome.time == null || outcome.time)) {
     bucket.full += 1;
   }
@@ -283,6 +297,7 @@ function printBucket(bucket) {
   const value = bucket.total ? `${bucket.values}/${bucket.total}` : "-";
   const date = bucket.dateTotal ? `${bucket.dateOk}/${bucket.dateTotal}` : "-";
   const time = bucket.timeTotal ? `${bucket.timeOk}/${bucket.timeTotal}` : "-";
+  const ampm = bucket.ampmTotal ? `${bucket.ampmOk}/${bucket.ampmTotal}` : "-";
   const full = bucket.total ? `${bucket.full}/${bucket.total}` : "-";
   const fail = bucket.total ? `${Math.round((bucket.failures / bucket.total) * 100)}%` : "-";
   const latency = bucket.latencyCount ? `${Math.round(bucket.latencySum / bucket.latencyCount)} ms` : "-";
@@ -292,18 +307,29 @@ function printBucket(bucket) {
     .map(([reason, count]) => `${reason}:${count}`)
     .join(" ");
   console.log(
-    `  ${bucket.label.padEnd(46)} value ${value.padEnd(6)} date ${date.padEnd(5)} time ${time.padEnd(5)} full ${full.padEnd(5)} fail ${fail.padEnd(4)} ${latency.padEnd(8)} ${reasons}`,
+    `  ${bucket.label.padEnd(46)} value ${value.padEnd(6)} date ${date.padEnd(5)} time ${time.padEnd(5)} ampm ${ampm.padEnd(5)} full ${full.padEnd(5)} fail ${fail.padEnd(4)} ${latency.padEnd(8)} ${reasons}`,
   );
 }
 
-const openRouterKey = process.env.OPENROUTER_API_KEY?.trim() ?? "";
-const geminiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
+const openRouterKey =
+  process.env.OPENROUTER_BENCHMARK_API_KEY?.trim() ||
+  process.env.OPENROUTER_API_KEY?.trim() ||
+  "";
+const geminiKeys = [
+  process.env.GEMINI_API_KEY,
+  process.env.GEMINI_API_KEY_1,
+  process.env.GEMINI_API_KEY_2,
+]
+  .map((key) => key?.trim() ?? "")
+  .filter(Boolean);
 const openCodeKey = process.env.OPENCODE_GO_API_KEY?.trim() ?? "";
 const buckets = [];
 let openRouterModels = [];
 
-if (!openRouterKey && !geminiKey && !openCodeKey) {
-  console.error("No AI provider keys found. Set OPENROUTER_API_KEY, GEMINI_API_KEY, or OPENCODE_GO_API_KEY.");
+if (!openRouterKey && geminiKeys.length === 0 && !openCodeKey) {
+  console.error(
+    "No AI provider keys found. Set OPENROUTER_BENCHMARK_API_KEY (or OPENROUTER_API_KEY), GEMINI_API_KEY, or OPENCODE_GO_API_KEY.",
+  );
   process.exit(1);
 }
 
@@ -320,7 +346,7 @@ if (!CHAIN_ONLY && openRouterKey) {
         apiKey: openRouterKey,
         imageDataUrl: fixture.dataUrl,
         dateFormat: "MD",
-        appUrl: "https://sokra.app",
+        appUrl: "https://sukrify.app",
         onlyModels: [model.id],
         maxModels: 1,
       });
@@ -331,13 +357,13 @@ if (!CHAIN_ONLY && openRouterKey) {
   }
 }
 
-if (!CHAIN_ONLY && geminiKey) {
+if (!CHAIN_ONLY && geminiKeys.length > 0) {
   for (const model of providers.GEMINI_MODELS) {
     const bucket = emptyBucket(`gemini · ${model}`);
     for (const fixture of fixtures) {
       providers.resetGeminiCooldowns();
       const result = await providers.tryGemini({
-        apiKey: geminiKey,
+        apiKeys: geminiKeys,
         imageDataUrl: fixture.dataUrl,
         dateFormat: "MD",
         onlyModels: [model],
@@ -372,10 +398,10 @@ if (!MODELS_ONLY) {
   for (const fixture of fixtures) {
     const result = await providers.collectFreeReading({
       openRouterKey,
-      geminiKey,
+      geminiKeys,
       imageDataUrl: fixture.dataUrl,
       dateFormat: "MD",
-      appUrl: "https://sokra.app",
+      appUrl: "https://sukrify.app",
       device: fixture.device ?? undefined,
     });
     const outcome = score(fixture.photo, result.reading);
@@ -404,6 +430,7 @@ if (!MODELS_ONLY) {
   const valueOk = chainRows.filter((row) => row.value).length;
   const dateRows = chainRows.filter((row) => row.date != null);
   const timeRows = chainRows.filter((row) => row.time != null);
+  const ampmRows = chainRows.filter((row) => row.ampm != null);
   const fullOk = chainRows.filter(
     (row) => row.value && (row.date == null || row.date) && (row.time == null || row.time),
   ).length;
@@ -412,7 +439,7 @@ if (!MODELS_ONLY) {
   const single = chainRows.filter((row) => row.agreement === "single").length;
   const flaggedDates = chainRows.filter((row) => row.dateCheck).length;
   console.log(
-    `  FINAL value ${valueOk}/${chainRows.length}, date ${dateRows.filter((row) => row.date).length}/${dateRows.length}, time ${timeRows.filter((row) => row.time).length}/${timeRows.length}, full ${fullOk}/${chainRows.length}; agreement high ${high}, check ${check}, single ${single}; dates flagged ${flaggedDates}`,
+    `  FINAL value ${valueOk}/${chainRows.length}, date ${dateRows.filter((row) => row.date).length}/${dateRows.length}, time ${timeRows.filter((row) => row.time).length}/${timeRows.length}, ampm ${ampmRows.filter((row) => row.ampm).length}/${ampmRows.length}, full ${fullOk}/${chainRows.length}; agreement high ${high}, check ${check}, single ${single}; dates flagged ${flaggedDates}`,
   );
 }
 

@@ -65,7 +65,7 @@ export async function getFreeVisionModels(apiKey: string): Promise<OpenRouterMod
   const response = await fetch(MODELS_URL, {
     headers: {
       Authorization: `Bearer ${apiKey}`,
-      "User-Agent": "sokra-ocr/1.0",
+      "User-Agent": "sukrify-ocr/1.0",
     },
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
@@ -187,9 +187,9 @@ export async function tryOpenRouter({
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
-          "User-Agent": "sokra-ocr/1.0",
+          "User-Agent": "sukrify-ocr/1.0",
           "HTTP-Referer": appUrl ?? "http://localhost:3000",
-          "X-Title": "Sokra OCR",
+          "X-Title": "Sukrify OCR",
         },
         body: JSON.stringify({
           model: model.id,

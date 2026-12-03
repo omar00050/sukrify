@@ -299,6 +299,10 @@ describe("AI reading date application", () => {
     expect(get("minute")).toBe("15");
   });
 
+  it("does not fabricate a time for a date-only AI result without a fallback", () => {
+    expect(buildAiMeasuredAt(base, "Africa/Cairo")).toBeNull();
+  });
+
   it("prefers the AI time when it is present", () => {
     const result = buildAiMeasuredAt(
       { ...base, date: "12-01", time: "22:14", ampm: "PM" },

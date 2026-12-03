@@ -52,7 +52,13 @@ export async function decodeSevenSegmentFrame(
     debug = false,
     timeoutMs = 12_000,
     dateFormat = "MD",
-  }: { debug?: boolean; timeoutMs?: number; dateFormat?: DateFormat } = {},
+    topRowOnly = false,
+  }: {
+    debug?: boolean;
+    timeoutMs?: number;
+    dateFormat?: DateFormat;
+    topRowOnly?: boolean;
+  } = {},
 ): Promise<{ result: SevenSegmentResult; processingMs: number }> {
   const instance = getWorker();
   const id = ++requestId;
@@ -64,7 +70,7 @@ export async function decodeSevenSegmentFrame(
     }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
     instance.postMessage(
-      { id, width, height, data: copy.buffer, debug, dateFormat },
+      { id, width, height, data: copy.buffer, debug, dateFormat, topRowOnly },
       [copy.buffer],
     );
   });

@@ -135,6 +135,7 @@ export function buildAiMeasuredAt(
   fallbackTime?: { hour: number; minute: number } | null,
 ): { measuredAt: string; assumedYear: boolean } | null {
   if (!reading.date) return null;
+  if (!reading.time && !fallbackTime) return null;
   const date = parseMeterDate(reading.date, "MD");
   if (!date) return null;
   let hour = fallbackTime?.hour ?? 12;

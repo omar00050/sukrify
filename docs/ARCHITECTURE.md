@@ -1,0 +1,169 @@
+# Sukrify architecture
+
+This document describes how Sukrify is put together: runtime topology, folder map, data model, storage abstraction, realtime, contributors, PWA and push, analytics, i18n, PDF, and the build/deploy pipeline. For the reading pipeline see [AI-READING.md](./AI-READING.md); for hosting see [DEPLOYMENT.md](./DEPLOYMENT.md).
+
+## Runtime topology
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI[Next.js App Router UI]
+    SW[Generated service worker]
+    Workers[OCR web workers<br/>OpenCV + seven-segment]
+  end
+  subgraph VPS
+    Server[Custom Node server<br/>server.ts]
+    Next[Next.js handler]
+    IO[Socket.io]
+    Prisma[Prisma Client]
+    DB[(SQLite<br/>sokra.db)]
+  end
+  Providers[AI providers<br/>OpenRouter · Gemini · OpenCode]
+  Push[Web Push services]
+
+  UI -->|HTTP + SSE-free fetch| Server
+  UI <-->|WebSocket rooms| IO
+  SW -.->|cache-first shell| Browser
+  Workers -.-> UI
+  Server --> Next
+  Server --> IO
+  Next --> Prisma --> DB
+  Next -->|low-confidence only| Providers
+  Next --> Push
+```
+
+- `server.ts` wraps the Next.js handler with an HTTP server and attaches Socket.io on the same port.
+- The browser talks to the app over normal HTTP; realtime uses a single WebSocket namespace with per-patient rooms.
+- SQLite is a single file (`prisma/sokra.db` in development, `/var/lib/sokra/sokra.db` in the example deployment). The database file name intentionally stays `sokra.db`; only product-facing names were rebranded.
+- Provider state (cooldowns, limits) lives in the same database, so limits survive restarts without storing any key material.
+
+## Folder map
+
+```text
+src/
+├── app/                  # App Router pages and route handlers
+│   ├── api/              # auth, readings, patients, push, analytics, OCR
+│   ├── admin/analytics/  # admin-only first-party analytics + AI usage
+│   ├── dashboard/        # profile list and local/account mode entry
+│   ├── profile/[id]/     # patient profile, viewer view, batch entry
+│   ├── guide/            # public user guide (12 sections + FAQ)
+│   ├── sitemap/          # HTML site map
+│   ├── og/               # dynamic Open Graph renderer (next/og)
+│   └── ...               # about, terms, privacy, login, signup, settings
+├── components/
+│   ├── brand/            # Optimized logo lockups and mark (source in newLogo/)
+│   ├── layout/           # header, footer, language and theme switches
+│   ├── landing/          # marketing page sections
+│   ├── batch/            # batch workspace, drafts, AI status
+│   ├── profile/          # charts, readings, share, PDF, settings
+│   ├── contributors/     # access and contributor-reading dialogs
+│   ├── pwa/              # install UI and banners
+│   └── notifications/    # push prompts and viewer notifications
+├── content/              # typed Arabic/English copy (pages, legal, guide, SEO)
+├── lib/
+│   ├── data/             # DataRepository + local/remote implementations
+│   ├── ocr/              # tracker, decoder, hybrid extractor, AI chain
+│   ├── pdf/              # RTL report document
+│   ├── auth.ts           # Auth.js configuration
+│   ├── env.ts            # Zod environment validation
+│   ├── seo.ts            # metadata, JSON-LD, OG URLs, breadcrumbs
+│   └── ...
+├── workers/              # web worker sources compiled by esbuild
+└── i18n/                 # ar/en messages and request config
+```
+
+## Data model
+
+```mermaid
+erDiagram
+  User ||--o{ Patient : owns
+  User ||--o{ PatientContributor : joins
+  User ||--o{ Reading : adds
+  User ||--o{ PushSubscription : registers
+  User ||--o{ AiUsage : consumes
+  Patient ||--o{ InsulinType : defines
+  Patient ||--o{ Reading : records
+  Patient ||--o{ PatientContributor : invites
+  Patient ||--o{ ActivityLog : logs
+  Reading ||--o{ InsulinDose : includes
+  InsulinType ||--o{ InsulinDose : used_in
+  ProviderKeyState }o--|| AiUsage : informs
+```
+
+Key points:
+
+- `Reading.value` is always stored as mg/dL; `Patient.preferredUnit` controls display and input conversion.
+- `Reading.measuredAt` is stored in UTC and interpreted through `Patient.timezone` for grouping, charts, PDFs, and OCR date completion.
+- `Reading.externalStatus` is `pending`, `approved`, or `rejected` for contributor readings; `addedById` links back to the contributor.
+- `InsulinType.archived` hides a type from new entries while keeping historical doses (`InsulinDose` uses `onDelete: Restrict`).
+- `ProviderKeyState` stores only provider/model/key index, timestamps, counts, and a reason. Key values are never persisted.
+- `Visit` stores first-party analytics with a salted IP hash and no raw address.
+
+## Local vs account storage
+
+Components never talk to Prisma directly. They use the `DataRepository` interface:
+
+```mermaid
+flowchart LR
+  UI[React components] --> Repo{DataRepository}
+  Repo -->|no session| Local[Local repository<br/>localStorage]
+  Repo -->|session| Remote[Remote repository<br/>fetch /api/*]
+  Remote --> API[Authorized route handlers]
+  API --> DB[(SQLite via Prisma)]
+```
+
+- Local mode keeps patients, readings, insulin types, and settings in `localStorage` under `sukrify.*` keys. Core tracking works fully offline.
+- Account mode uses the same UI against authenticated API routes. A migration card in the dashboard copies local data into the account.
+- The repository split is what allows the app to start with no account and convert later without changing pages.
+
+## Realtime and contributors
+
+- Socket.io joins clients to rooms named after patient IDs. The server validates the session (owner, contributor, or public patient) before joining.
+- Owner mutations emit `reading:created`, `reading:updated`, `reading:deleted`, `patient:updated`, or `contributors:changed`; clients update badges and toasts without polling.
+- Public viewers get read-only events for public profiles; making a profile private disconnects non-owner sockets.
+- Contributors are account users linked through `PatientContributor`. Their readings are external and pending until the owner approves them; approvals and rejections are logged in `ActivityLog` and can notify the contributor with Web Push.
+
+## PWA, service worker, and push
+
+- `scripts/sw-template.js` and `scripts/build-sw.mjs` generate `public/sw.js` at build time with hashed cache names (`sukrify-static-*`, `sukrify-pages-*`, `sukrify-ocr-*`). On activation the worker deletes stale `sukrify-*` caches **and any legacy `sokra-*` cache left by the previous brand**.
+- The shell and offline page are cached; navigations fall back to `offline.html`; API requests are never cached.
+- Install prompts use `beforeinstallprompt` where available and instructions for iOS.
+- Push uses VAPID keys (`web-push`), one `PushSubscription` per device, and per-user notification switches. Viewers can opt into browser notifications while a public profile tab is open.
+
+## First-party analytics
+
+- `/api/track` records page views with a salted IP hash, session ID, referrer, UTM fields, country (offline `geoip-lite`), device/browser/OS, and locale.
+- There are no cookies for analytics and no third-party scripts.
+- `/admin/analytics` is restricted by `ADMIN_EMAILS` and shows traffic, signups by campaign, and AI usage (on-device vs providers), including per-key request stats and current provider key state. All analytics can be disabled by leaving `ADMIN_EMAILS` empty.
+
+## i18n, RTL, and theming
+
+- Locale is resolved by `src/i18n/request.ts` from the `sukrify_locale` cookie, then the `?lang=ar|en` query handled in `src/proxy.ts` (which also sets the cookie). Arabic is the default.
+- Messages live in `src/i18n/messages/{ar,en}.json`. Layout copy that is long-form (guide, legal, SEO) lives in typed `src/content` modules instead.
+- `<html lang dir>` is set per request; Tailwind logical properties (`ms-*`, `me-*`, `start/end`) keep layouts RTL-safe.
+- Theme is handled by `next-themes` (`class` strategy); brand tokens exist for light and dark in `globals.css` and `tailwind.config.ts`. Status colors are semantic and unchanged between locales.
+
+## PDF reports
+
+- `@react-pdf/renderer` builds the report on the client from the current profile range.
+- Fonts are registered from `public/fonts` (IBM Plex Sans Arabic / Inter / Poppins for the footer wordmark), and the PDF header uses the light logo from `public/brand/logo-en-light@2x.png`.
+- Reports include the summary, range distribution, readings, doses, and a medical disclaimer; Arabic reports render RTL.
+
+## Build and deploy pipeline
+
+```mermaid
+flowchart LR
+  A[npm run build] --> B[prisma generate]
+  B --> C[copy OpenCV + build OCR workers]
+  C --> D[next build]
+  D --> E[build:server → dist-server/server.cjs]
+  E --> F[build:pwa → public/sw.js]
+  F --> G[security.txt + start with PM2]
+```
+
+- The build is reproducible from a clean checkout; generated artifacts (`dist-server`, `public/sw.js`, `public/opencv`, `public/ocr`) are gitignored.
+- PM2 runs `dist-server/server.cjs` in fork mode (one process) because SQLite is a single writer. Nginx terminates TLS, serves as a reverse proxy, and upgrades WebSocket connections.
+- Environment variables are validated by Zod in `src/lib/env.ts` both at build time (`next.config.ts`) and at server start, so a bad configuration fails fast.
+- The old host `sokra.farghaly.dev` is redirected with a 301 to the configured `NEXT_PUBLIC_APP_URL` in `server.ts`, preserving path and query.
+
+See [DEPLOYMENT.md](./DEPLOYMENT.md) for the full Ubuntu/Nginx/PM2/backup runbook.

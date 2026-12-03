@@ -34,6 +34,7 @@ export function DashboardPage() {
   const { data: session, status } = useSession();
   const t = useTranslations("Dashboard");
   const tCommon = useTranslations("Common");
+  const tNav = useTranslations("Nav");
   const tPatient = useTranslations("Patient");
   const tDiabetes = useTranslations("DiabetesType");
   const tUnits = useTranslations("Units");
@@ -162,6 +163,13 @@ export function DashboardPage() {
               <Plus />
               {t("createFirst")}
             </Button>
+            <Link
+              href="/guide"
+              className="relative mt-4 inline-flex items-center gap-1.5 text-[12px] font-medium text-primary underline-offset-4 hover:underline"
+            >
+              {tNav("guide")}
+              <ArrowLeft className="h-3 w-3 rtl:rotate-180" aria-hidden="true" />
+            </Link>
           </div>
         ) : (
           <div>

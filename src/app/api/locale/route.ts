@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     const response = Response.json({ locale });
     response.headers.append(
       "Set-Cookie",
-      `sokra_locale=${locale}; Path=/; Max-Age=31536000; SameSite=Lax`,
+      `sukrify_locale=${locale}; Path=/; Max-Age=31536000; SameSite=Lax`,
     );
     return response;
   } catch (error) {

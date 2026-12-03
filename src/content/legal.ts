@@ -25,7 +25,7 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
     eyebrow: "الشروط والأحكام",
     title: "شروط الاستخدام",
     intro:
-      "نريد أن تكون هذه الشروط واضحة وسهلة القراءة. باستخدام Sokra، فإنك توافق على ما ورد أدناه. إن لم توافق، فيرجى عدم استخدام التطبيق.",
+      "نريد أن تكون هذه الشروط واضحة وسهلة القراءة. باستخدام سُكريفاي، فإنك توافق على ما ورد أدناه. إن لم توافق، فيرجى عدم استخدام التطبيق.",
     effectiveLabel: "تاريخ السريان",
     effectiveDate: "2 ديسمبر 2026",
     tocLabel: "محتويات الصفحة",
@@ -34,18 +34,18 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
     contactLinkLabel: "www.devxor.team",
     sections: [
       {
-        id: "what-is-sokra",
-        title: "ما هي Sokra؟",
+        id: "what-is-sukrify",
+        title: "ما هي سُكريفاي؟",
         body: [
-          "Sokra أداة مجانية لتسجيل قراءات سكر الدم ومشاركتها مع من تختار. تتيح لك حفظ القراءات، إضافة ملاحظات وجرعات الأنسولين، عرض رسوم واتجاهات، وإنشاء تقرير أو ملف عام.",
-          "Sokra ليست جهازاً طبياً، ولا تقدّم تشخيصاً أو نصيحة علاجية أو خطة دواء. أي معلومات تراها في التطبيق محسوبة من القراءات التي أدخلتها، ولا تغني عن رأي طبيبك.",
+          "سُكريفاي أداة مجانية لتسجيل قراءات سكر الدم ومشاركتها مع من تختار. تتيح لك حفظ القراءات، إضافة ملاحظات وجرعات الأنسولين، عرض رسوم واتجاهات، وإنشاء تقرير أو ملف عام.",
+          "سُكريفاي ليست جهازاً طبياً، ولا تقدّم تشخيصاً أو نصيحة علاجية أو خطة دواء. أي معلومات تراها في التطبيق محسوبة من القراءات التي أدخلتها، ولا تغني عن رأي طبيبك.",
         ],
       },
       {
         id: "medical-advice",
         title: "ليست بديلاً عن الطبيب",
         body: [
-          "اعتمد دائماً على طبيبك أو فريق الرعاية الصحية في تفسير القراءات وتعديل العلاج أو جرعات الأنسولين. لا تؤخر طلب المساعدة الطبية بسبب رقم أو تنبيه أو وضع ظهر في Sokra.",
+          "اعتمد دائماً على طبيبك أو فريق الرعاية الصحية في تفسير القراءات وتعديل العلاج أو جرعات الأنسولين. لا تؤخر طلب المساعدة الطبية بسبب رقم أو تنبيه أو وضع ظهر في سُكريفاي.",
           "عند وجود قراءة منخفضة أو مرتفعة، أو أعراض شديدة، اتبع خطة الطوارئ التي أوصى بها طبيبك، أو اطلب المساعدة الطبية فوراً.",
         ],
       },
@@ -86,14 +86,14 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
         id: "availability",
         title: "الخدمة كما هي",
         body: [
-          "Sokra مجانية وتُقدَّم «كما هي» و«حسب توفرها». لا نضمن أن الخدمة ستعمل دون انقطاع أو أخطاء، أو أن البيانات ستكون متاحة على كل جهاز أو في كل وقت.",
+          "سُكريفاي مجانية وتُقدَّم «كما هي» و«حسب توفرها». لا نضمن أن الخدمة ستعمل دون انقطاع أو أخطاء، أو أن البيانات ستكون متاحة على كل جهاز أو في كل وقت.",
           "قد نضيف ميزات أو نعدّلها أو نوقفها، وقد تتغير الخدمة لأسباب تقنية أو قانونية. ننصحك بالاحتفاظ بنسخة من بياناتك المهمة وباستخدام التصدير المتاح في إعدادات الحساب.",
         ],
       },
       {
         id: "acceptable-use",
         title: "الاستخدام المقبول",
-        body: ["يُمنع استخدام Sokra في أي مما يلي:"],
+        body: ["يُمنع استخدام سُكريفاي في أي مما يلي:"],
         items: [
           "محاولة الوصول إلى حساب أو ملف أو بيانات شخص آخر دون إذن.",
           "تعطيل الخدمة أو إساءة استخدام واجهاتها أو إرسال طلبات آلية مفرطة.",
@@ -105,8 +105,8 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
         id: "intellectual-property",
         title: "الملكية والرخصة",
         body: [
-          "شيفرة Sokra مفتوحة المصدر بموجب رخصة Apache 2.0، ويمكنك الاطلاع على نص الرخصة في ملف LICENSE داخل المستودع.",
-          "اسم Sokra وشعارها وسمعة DevXor Team ليست جزءاً من الرخصة. لا تستخدم الاسم أو الشعار بطريقة توحي برعاية أو شراكة رسمية دون إذن.",
+          "شيفرة سُكريفاي مفتوحة المصدر بموجب رخصة Apache 2.0، ويمكنك الاطلاع على نص الرخصة في ملف LICENSE داخل المستودع.",
+          "اسم سُكريفاي وشعارها وسمعة DevXor Team ليست جزءاً من الرخصة. لا تستخدم الاسم أو الشعار بطريقة توحي برعاية أو شراكة رسمية دون إذن.",
         ],
       },
       {
@@ -121,7 +121,7 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
         title: "تغييرات الشروط",
         body: [
           "قد نحدّث هذه الشروط عند تغير الخدمة أو المتطلبات القانونية. سنغيّر تاريخ السريان في أعلى الصفحة، وسنعرض إشعاراً واضحاً داخل التطبيق عند إجراء تغييرات جوهرية.",
-          "استمرار استخدام Sokra بعد سريان التحديث يعني موافقتك على الشروط المحدّثة.",
+          "استمرار استخدام سُكريفاي بعد سريان التحديث يعني موافقتك على الشروط المحدّثة.",
         ],
       },
     ],
@@ -130,7 +130,7 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
     eyebrow: "Terms & conditions",
     title: "Terms of Use",
     intro:
-      "We want these terms to be clear and easy to read. By using Sokra, you agree to what is described below. If you do not agree, please do not use the app.",
+      "We want these terms to be clear and easy to read. By using Sukrify, you agree to what is described below. If you do not agree, please do not use the app.",
     effectiveLabel: "Effective date",
     effectiveDate: "December 2, 2026",
     tocLabel: "On this page",
@@ -139,18 +139,18 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
     contactLinkLabel: "www.devxor.team",
     sections: [
       {
-        id: "what-is-sokra",
-        title: "What Sokra is",
+        id: "what-is-sukrify",
+        title: "What Sukrify is",
         body: [
-          "Sokra is a free tool for recording blood glucose readings and sharing them with people you choose. It lets you store readings, add notes and insulin doses, view charts and trends, and create a report or a public profile.",
-          "Sokra is not a medical device, and it does not provide medical advice, diagnosis, treatment, or an insulin dosing plan. Any information shown in the app is calculated from the readings you entered and does not replace your doctor's guidance.",
+          "Sukrify is a free tool for recording blood glucose readings and sharing them with people you choose. It lets you store readings, add notes and insulin doses, view charts and trends, and create a report or a public profile.",
+          "Sukrify is not a medical device, and it does not provide medical advice, diagnosis, treatment, or an insulin dosing plan. Any information shown in the app is calculated from the readings you entered and does not replace your doctor's guidance.",
         ],
       },
       {
         id: "medical-advice",
         title: "Not a substitute for your doctor",
         body: [
-          "Always rely on your doctor or healthcare team to interpret readings and adjust treatment or insulin doses. Do not delay seeking medical help because of a number, alert, or status shown in Sokra.",
+          "Always rely on your doctor or healthcare team to interpret readings and adjust treatment or insulin doses. Do not delay seeking medical help because of a number, alert, or status shown in Sukrify.",
           "For a low or high reading, or severe symptoms, follow the emergency plan given by your doctor or seek medical help immediately.",
         ],
       },
@@ -191,14 +191,14 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
         id: "availability",
         title: "The service is provided as is",
         body: [
-          "Sokra is free and provided \"as is\" and \"as available\". We do not guarantee uninterrupted or error-free operation, or that your data will be available on every device at all times.",
+          "Sukrify is free and provided \"as is\" and \"as available\". We do not guarantee uninterrupted or error-free operation, or that your data will be available on every device at all times.",
           "We may add, change, or discontinue features, and the service may change for technical or legal reasons. Keep a copy of important data and use the export available in account settings.",
         ],
       },
       {
         id: "acceptable-use",
         title: "Acceptable use",
-        body: ["You may not use Sokra to:"],
+        body: ["You may not use Sukrify to:"],
         items: [
           "Attempt to access another person's account, profile, or data without permission.",
           "Disrupt the service, abuse its APIs, or send excessive automated requests.",
@@ -210,8 +210,8 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
         id: "intellectual-property",
         title: "Ownership and license",
         body: [
-          "Sokra's source code is open source under the Apache 2.0 license. The license text is included in the LICENSE file in the repository.",
-          "The Sokra name and logo and the reputation of the DevXor Team are not part of that license. Do not use the name or logo in a way that suggests official sponsorship or partnership without permission.",
+          "Sukrify's source code is open source under the Apache 2.0 license. The license text is included in the LICENSE file in the repository.",
+          "The Sukrify name and logo and the reputation of the DevXor Team are not part of that license. Do not use the name or logo in a way that suggests official sponsorship or partnership without permission.",
         ],
       },
       {
@@ -226,7 +226,7 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
         title: "Changes to these terms",
         body: [
           "We may update these terms when the service or legal requirements change. We will update the effective date at the top of this page and show a clear notice in the app for material changes.",
-          "Continuing to use Sokra after an update takes effect means you accept the updated terms.",
+          "Continuing to use Sukrify after an update takes effect means you accept the updated terms.",
         ],
       },
     ],
@@ -238,7 +238,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
     eyebrow: "بياناتك وخصوصيتك",
     title: "سياسة الخصوصية",
     intro:
-      "توضح هذه السياسة ما يجمعه Sokra، ولماذا، وكيف يمكنك التحكم في بياناتك. الهدف بسيط: أقل قدر ممكن من البيانات، ووضوح كامل في استخدامها.",
+      "توضح هذه السياسة ما يجمعه سُكريفاي، ولماذا، وكيف يمكنك التحكم في بياناتك. الهدف بسيط: أقل قدر ممكن من البيانات، ووضوح كامل في استخدامها.",
     effectiveLabel: "تاريخ السريان",
     effectiveDate: "3 ديسمبر 2026",
     tocLabel: "محتويات الصفحة",
@@ -250,7 +250,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "local-mode",
         title: "الوضع المحلي",
         body: [
-          "عند استخدام Sokra دون حساب، تُحفظ الملفات والقراءات والملاحظات والأنواع المخزنة في متصفحك فقط باستخدام التخزين المحلي. لا تُرسل هذه البيانات إلى خادم Sokra.",
+          "عند استخدام سُكريفاي دون حساب، تُحفظ الملفات والقراءات والملاحظات والأنواع المخزنة في متصفحك فقط باستخدام التخزين المحلي. لا تُرسل هذه البيانات إلى خادم سُكريفاي.",
           "لأن البيانات محلية، فإن حذف بيانات المتصفح أو استخدام جهاز آخر يعني عدم توفرها هناك. يمكنك تصديرها أو نقلها إلى حساب قبل حذف بيانات المتصفح.",
         ],
       },
@@ -285,7 +285,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "photos",
         title: "صور جهاز القياس",
         body: [
-          "تتم معالجة صور جهاز القياس للتعرف على الأرقام محلياً داخل جهازك افتراضياً. لا تُرفع الصور إلى خادم Sokra، ولا نحتفظ بها بعد انتهاء المعالجة إلا إذا اخترت حفظها في التخزين المحلي للعرض داخل المتصفح.",
+          "تتم معالجة صور جهاز القياس للتعرف على الأرقام محلياً داخل جهازك افتراضياً. لا تُرفع الصور إلى خادم سُكريفاي، ولا نحتفظ بها بعد انتهاء المعالجة إلا إذا اخترت حفظها في التخزين المحلي للعرض داخل المتصفح.",
           "الاستثناء الوحيد هو القراءة بالذكاء الاصطناعي: عندما لا تكون قراءة الجهاز واثقة بما يكفي وتكون متصلاً بالإنترنت، قد تُرسل صورة شاشة الجهاز المقصوصة تلقائياً إلى خدمات ذكاء اصطناعي مجانية لقراءة الأرقام. وإذا لم تنجح، يُعرض عليك زر «جرّب الذكاء الاصطناعي» لإرسالها إلى خطوة مدفوعة بعد موافقتك. التفاصيل في القسم التالي.",
         ],
       },
@@ -293,7 +293,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "ai-reading",
         title: "القراءة بالذكاء الاصطناعي",
         body: [
-          "عند استخدام القراءة بالذكاء الاصطناعي، تُرسل صورة شاشة جهاز القياس المقصوصة فقط (بحد أقصى نحو 800 بكسل) إلى مزوّد ذكاء اصطناعي لقراءة القيمة والتاريخ والوقت. لا تتضمن الصورة اسمك أو بريدك أو أي بيانات حساب، ولا يخزّن Sokra الصورة على خوادمه؛ يُحتفظ فقط ببصمة تجزئة غير قابلة للعكس لأغراض الحدود والإحصاءات.",
+          "عند استخدام القراءة بالذكاء الاصطناعي، تُرسل صورة شاشة جهاز القياس المقصوصة فقط (بحد أقصى نحو 800 بكسل) إلى مزوّد ذكاء اصطناعي لقراءة القيمة والتاريخ والوقت. لا تتضمن الصورة اسمك أو بريدك أو أي بيانات حساب، ولا يخزّن سُكريفاي الصورة على خوادمه؛ يُحتفظ فقط ببصمة تجزئة غير قابلة للعكس لأغراض الحدود والإحصاءات.",
           "قد تستخدم بعض خدمات الذكاء الاصطناعي المجانية الصور المُرسلة لتحسين نماذجها وفق سياساتها الخاصة. لا ترسل صورة إذا كنت لا توافق على ذلك؛ تظل القراءة على الجهاز وإدخال القيمة يدوياً متاحين دائماً.",
           "نتائج الذكاء الاصطناعي اقتراحات قابلة للخطأ، ويجب مراجعتها قبل الحفظ مثل أي قراءة أخرى. قد تُستخدم حدود استخدام يومية للخطوة المدفوعة، وتُحفظ عدادات مجهولة (المستخدم والتاريخ وبصمة الصورة) لعرض إحصاءات الاستخدام في لوحة الإدارة.",
         ],
@@ -319,7 +319,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "visit-analytics",
         title: "إحصاءات زيارات مجهولة",
         body: [
-          "نحتفظ بعدّاد زيارات داخلي بسيط لمعرفة الصفحات التي تُستخدم وكيف تصل العائلات إلى Sokra. لا نستخدم سكربتات تحليل من طرف ثالث، ولا نربط هذه الإحصاءات بملف صحي.",
+          "نحتفظ بعدّاد زيارات داخلي بسيط لمعرفة الصفحات التي تُستخدم وكيف تصل العائلات إلى سُكريفاي. لا نستخدم سكربتات تحليل من طرف ثالث، ولا نربط هذه الإحصاءات بملف صحي.",
           "تشمل الزيارة المسار العام (ونسجّل مسارات الملفات كـ /profile فقط دون معرّف المريض)، واللغة، والمصدر أو الحملة إن وُجدت، ونوع الجهاز والمتصفح والنظام، والدولة المستخرجة محلياً من قاعدة GeoIP، وما إذا كان الزائر مسجلاً للدخول.",
           "لا نخزّن عنوان IP الخام؛ نخزّن تجزئة SHA-256 له مع مفتاح سري. تُحذف سجلات الزيارات تلقائياً بعد 12 شهراً. تستخدم هذه الإحصاءات ملفات تعريف ارتباط من طرف أول لجلسة الزيارة ولحملة UTM، ويمكنك حجبها من إعدادات المتصفح.",
         ],
@@ -368,7 +368,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
     eyebrow: "Your data and your privacy",
     title: "Privacy Policy",
     intro:
-      "This policy explains what Sokra collects, why, and how you can control your data. The goal is simple: collect as little as possible and be completely clear about how it is used.",
+      "This policy explains what Sukrify collects, why, and how you can control your data. The goal is simple: collect as little as possible and be completely clear about how it is used.",
     effectiveLabel: "Effective date",
     effectiveDate: "December 3, 2026",
     tocLabel: "On this page",
@@ -380,7 +380,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "local-mode",
         title: "Local mode",
         body: [
-          "When you use Sokra without an account, your profiles, readings, notes, and insulin types are stored only in your browser's local storage. They are never sent to the Sokra server.",
+          "When you use Sukrify without an account, your profiles, readings, notes, and insulin types are stored only in your browser's local storage. They are never sent to the Sukrify server.",
           "Because the data is local, clearing browser data or using another device means it will not be there. You can export it or move it into an account before clearing browser data.",
         ],
       },
@@ -415,7 +415,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "photos",
         title: "Meter photos",
         body: [
-          "Meter photos are processed locally on your device to read the numbers. Photos are not uploaded to the Sokra server, and we do not retain them after processing unless you choose to keep them in local browser storage for display.",
+          "Meter photos are processed locally on your device to read the numbers. Photos are not uploaded to the Sukrify server, and we do not retain them after processing unless you choose to keep them in local browser storage for display.",
           "The only exception is AI reading: when the on-device reading is not confident enough and you are online, the cropped meter-screen image may be sent automatically to free AI services to read the numbers. If those fail, a “Try AI” button offers to send it to a paid step after your confirmation. Details are in the next section.",
         ],
       },
@@ -423,7 +423,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "ai-reading",
         title: "AI-assisted reading",
         body: [
-          "When AI reading is used, only the cropped meter-screen image (at most about 800 px) is sent to an AI provider to read the value, date, and time. It contains no name, email, or other account data, and Sokra does not store the image on its servers; only a non-reversible hash is kept for limits and statistics.",
+          "When AI reading is used, only the cropped meter-screen image (at most about 800 px) is sent to an AI provider to read the value, date, and time. It contains no name, email, or other account data, and Sukrify does not store the image on its servers; only a non-reversible hash is kept for limits and statistics.",
           "Some free AI services may use submitted images to improve their models under their own policies. Do not send an image if you do not agree; on-device reading and manual entry remain available. AI results are suggestions and must be reviewed before saving.",
           "The paid step may have daily usage limits. Anonymous counters (user, date, image hash, provider, success) are stored to enforce those limits and to show usage statistics in the admin dashboard.",
         ],
@@ -449,7 +449,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "visit-analytics",
         title: "Anonymous visit analytics",
         body: [
-          "We keep a simple first-party visit counter to understand which pages are used and how families find Sokra. We do not use third-party analytics scripts, and we do not link these statistics to a health profile.",
+          "We keep a simple first-party visit counter to understand which pages are used and how families find Sukrify. We do not use third-party analytics scripts, and we do not link these statistics to a health profile.",
           "A visit includes the general path (profile paths are recorded only as /profile, never the patient ID), language, source or campaign if present, device type, browser, operating system, a country derived locally from a GeoIP database, and whether the visitor was signed in.",
           "We never store the raw IP address. We store its SHA-256 hash with a secret salt. Visit records are deleted automatically after 12 months. This analytics uses first-party cookies for the visit session and UTM campaign, which you can block in your browser settings.",
         ],

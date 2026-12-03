@@ -1,7 +1,7 @@
 import { clampRect, DEFAULT_CAMERA_CROP, type NormalizedRect } from "@/lib/ocr/canvas";
 
-const CAMERA_KEY = "sokra.camera.device";
-const CROP_PREFIX = "sokra.camera.crop.";
+const CAMERA_KEY = "sukrify.camera.device";
+const CROP_PREFIX = "sukrify.camera.crop.";
 
 export function loadSavedCameraId(): string | null {
   if (typeof window === "undefined") return null;

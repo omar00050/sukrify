@@ -6,7 +6,7 @@ import { AccountSettingsPanel } from "@/components/account/account-settings-pane
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: { absolute: "Account settings | Sokra" },
+  title: { absolute: "Account settings | Sukrify" },
   robots: { index: false, follow: false, nocache: true, noarchive: true },
 };
 

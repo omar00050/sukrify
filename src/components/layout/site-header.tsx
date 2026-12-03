@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useTranslations } from "next-intl";
-import { LogIn } from "lucide-react";
+import { HelpCircle, LogIn } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
@@ -22,19 +22,34 @@ export function SiteHeader() {
         <div className="flex min-w-0 items-center gap-8">
           <Link
             href="/"
-            aria-label="Sokra"
+            aria-label={t("appName")}
             className="rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Logo markSize={33} />
+            <Logo height={30} />
           </Link>
-          <nav className="hidden items-center gap-1 md:flex" aria-label={nav("dashboard")}>
+          <nav className="hidden items-center gap-1 md:flex" aria-label={nav("mainNavigation")}>
             <Button asChild variant="ghost" size="sm">
               <Link href="/dashboard">{nav("dashboard")}</Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm">
+              <Link href="/guide">{nav("guide")}</Link>
             </Button>
           </nav>
         </div>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           <InstallAppButton />
+          {status === "authenticated" ? (
+            <Button
+              asChild
+              variant="ghost"
+              size="icon"
+              className="h-11 w-11 text-muted-foreground hover:text-foreground"
+            >
+              <Link href="/guide" aria-label={nav("help")}>
+                <HelpCircle className="h-[18px] w-[18px]" />
+              </Link>
+            </Button>
+          ) : null}
           <LanguageSwitcher />
           <ThemeToggle />
           {status === "unauthenticated" ? (

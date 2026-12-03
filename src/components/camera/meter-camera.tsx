@@ -36,6 +36,12 @@ type TrackingStatus = "idle" | "searching" | "locked";
 type LiveReading = {
   signature: string;
   text: string;
+  valueText: string;
+  dateText: string;
+  timeText: string;
+  valueConfident: boolean;
+  dateConfident: boolean;
+  timeConfident: boolean;
   confidence: number;
   low: boolean;
 };
@@ -89,7 +95,7 @@ export function MeterCamera({
   capturedCount,
   dateFormat,
 }: {
-  onCapture: (blob: Blob) => void;
+  onCapture: (blob: Blob, ocrBlob?: Blob) => void;
   capturedCount: number;
   dateFormat: DateFormat;
 }) {
@@ -102,6 +108,8 @@ export function MeterCamera({
     (auto: boolean, corners?: Quad | null) => Promise<boolean>
   >(async () => false);
   const votesRef = useRef<LiveVote[]>([]);
+  const dateVotesRef = useRef<LiveVote[]>([]);
+  const timeVotesRef = useRef<LiveVote[]>([]);
   const lastAutoSignatureRef = useRef<string | null>(null);
   const lastAutoAtRef = useRef(0);
   const autoCaptureBusyRef = useRef(false);
@@ -449,6 +457,7 @@ export function MeterCamera({
         (manualOverrideRef.current ? manualQuad : detectedQuad) ??
         null;
       let blob: Blob | null = null;
+      let ocrBlob: Blob | null = null;
       if (quad) {
         const detector = detectorRef.current;
         if (detector) {
@@ -456,6 +465,7 @@ export function MeterCamera({
             const bitmap = await fullFrameBitmap();
             const warped = await detector.warpImage(bitmap, quad, 1000);
             blob = warped.blob;
+            ocrBlob = warped.ocrBlob;
           } catch {
             blob = null;
           }
@@ -463,19 +473,23 @@ export function MeterCamera({
         if (!blob) {
           const bitmap = await fullFrameBitmap();
           blob = await cropBitmap(bitmap, quadBounds(quad));
+          ocrBlob = blob;
         }
       } else {
         const bitmap = await fullFrameBitmap();
         blob = await cropBitmap(bitmap, crop);
+        ocrBlob = blob;
       }
       setFlash(true);
       window.setTimeout(() => setFlash(false), 180);
       if (auto) {
         lastAutoAtRef.current = Date.now();
         votesRef.current = [];
+        dateVotesRef.current = [];
+        timeVotesRef.current = [];
       }
       playCaptureFeedback();
-      onCapture(blob);
+      onCapture(blob, ocrBlob ?? blob);
       success = true;
     } catch {
       setStatus("error");
@@ -514,10 +528,71 @@ export function MeterCamera({
           { dateFormat },
         );
         if (cancelled || manualOverrideRef.current) return;
-        if (result.value == null && !result.special) {
+        const valueSignature =
+          result.special ?? (result.value != null ? String(result.value) : "");
+        const valueText = valueSignature;
+        const dateText = result.date
+          ? `${String(result.date.month).padStart(2, "0")}-${String(result.date.day).padStart(2, "0")}`
+          : "";
+        const timeUnambiguous =
+          Boolean(result.time) &&
+          (result.time!.hasMeridiem ||
+            Boolean(result.meridiem) ||
+            result.time!.hour > 12 ||
+            result.time!.hour === 0);
+        const meridiemKey =
+          result.meridiem ??
+          (timeUnambiguous && result.time && !result.time.hasMeridiem ? "24" : "");
+        const timeSignature = result.time
+          ? `${String(result.time.hour).padStart(2, "0")}:${String(result.time.minute).padStart(2, "0")}:${meridiemKey}`
+          : "";
+        const timeText = formatClockLabel(result.time, result.meridiem, result.timeRaw);
+        if (!valueSignature && !dateText && !timeText) {
           setLiveReading(null);
           return;
         }
+
+        if (valueSignature) {
+          votesRef.current = pushVote(votesRef.current, {
+            signature: valueSignature,
+            confidence: result.valueConfidence,
+          });
+        }
+        if (dateText) {
+          dateVotesRef.current = pushVote(dateVotesRef.current, {
+            signature: dateText,
+            confidence: result.dateConfidence,
+          });
+        }
+        if (timeSignature) {
+          timeVotesRef.current = pushVote(timeVotesRef.current, {
+            signature: timeSignature,
+            confidence: result.timeConfidence,
+          });
+        }
+
+        const valueConsensus = valueSignature
+          ? consensusSignature(votesRef.current, 3, 55)
+          : null;
+        const dateConsensus = dateText
+          ? consensusSignature(dateVotesRef.current, 3, 35)
+          : null;
+        const timeConsensus =
+          timeSignature && meridiemKey !== ""
+            ? consensusSignature(timeVotesRef.current, 3, 35)
+            : null;
+        const valueConfident =
+          Boolean(valueSignature) &&
+          valueConsensus === valueSignature &&
+          result.valueConfidence >= 55;
+        const dateConfident =
+          Boolean(dateText) && dateConsensus === dateText && result.dateConfidence >= 35;
+        const timeConfident =
+          Boolean(timeSignature) &&
+          meridiemKey !== "" &&
+          timeConsensus === timeSignature &&
+          result.timeConfidence >= 35;
+        const allConfident = valueConfident && dateConfident && timeConfident;
         const text = formatReadingLabel(
           result.value,
           result.special,
@@ -526,41 +601,32 @@ export function MeterCamera({
           result.time,
           result.meridiem,
         );
-        const low = result.confidence < 55;
         setLiveReading({
           signature: text,
           text,
-          confidence: result.confidence,
-          low,
+          valueText,
+          dateText,
+          timeText,
+          valueConfident,
+          dateConfident,
+          timeConfident,
+          confidence: result.valueConfidence,
+          low: !allConfident,
         });
-        lowStreakRef.current = low ? lowStreakRef.current + 1 : 0;
+        lowStreakRef.current = allConfident ? 0 : lowStreakRef.current + 1;
         setShowTip(lowStreakRef.current >= 3);
 
-        const complete = Boolean(
-          text &&
-            result.dateRaw &&
-            result.time &&
-            result.confidence >= 55,
-        );
-        if (!complete) {
-          votesRef.current = [];
-          return;
-        }
-        votesRef.current = pushVote(votesRef.current, {
-          signature: text,
-          confidence: result.confidence,
-        });
-        const signature = consensusSignature(votesRef.current);
+        if (!allConfident) return;
+        const combinedSignature = `${valueSignature}|${dateText}|${timeSignature}`;
         if (
-          signature &&
-          signature !== lastAutoSignatureRef.current &&
+          combinedSignature !== lastAutoSignatureRef.current &&
           !autoCaptureBusyRef.current
         ) {
           autoCaptureBusyRef.current = true;
           const currentCorners = detectedQuadRef.current;
           try {
             const captured = await captureFrameRef.current(true, currentCorners);
-            if (captured) lastAutoSignatureRef.current = signature;
+            if (captured) lastAutoSignatureRef.current = combinedSignature;
           } finally {
             autoCaptureBusyRef.current = false;
           }
@@ -608,6 +674,9 @@ export function MeterCamera({
           setDetectedQuad(null);
           setTrackingStatus("searching");
           setLiveReading(null);
+          votesRef.current = [];
+          dateVotesRef.current = [];
+          timeVotesRef.current = [];
         }
         if (wantDecode && result.warped) {
           lastDecode = performance.now();
@@ -767,9 +836,40 @@ export function MeterCamera({
                       : "bg-emerald-600/90 text-white",
                   )}
                 >
-                  <p className="text-[13px] font-semibold" dir="ltr">
-                    {liveReading.text}
-                  </p>
+                  <div className="flex items-baseline justify-center gap-2" dir="ltr">
+                    <span
+                      className={cn(
+                        "text-[14px] font-bold",
+                        !liveReading.valueConfident && "opacity-60",
+                      )}
+                    >
+                      {liveReading.valueText || "—"}
+                    </span>
+                    {liveReading.dateText ? (
+                      <span
+                        className={cn(
+                          "text-[11px] font-medium",
+                          liveReading.dateConfident
+                            ? "opacity-95"
+                            : "opacity-55 underline decoration-dotted underline-offset-2",
+                        )}
+                      >
+                        {liveReading.dateText}
+                      </span>
+                    ) : null}
+                    {liveReading.timeText ? (
+                      <span
+                        className={cn(
+                          "text-[11px] font-medium",
+                          liveReading.timeConfident
+                            ? "opacity-95"
+                            : "opacity-55 underline decoration-dotted underline-offset-2",
+                        )}
+                      >
+                        {liveReading.timeText}
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="numeric text-[9px] opacity-80">
                     {liveReading.confidence}%
                   </p>

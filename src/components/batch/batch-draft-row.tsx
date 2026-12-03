@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useSession } from "next-auth/react";
 import { useTranslations } from "next-intl";
 import { motion, useReducedMotion } from "framer-motion";
 import {
@@ -76,6 +77,8 @@ export function BatchDraftRow({
   const tContext = useTranslations("Context");
   const tOcr = useTranslations("Ocr");
   const tKind = useTranslations("InsulinKind");
+  const session = useSession();
+  const isAdmin = Boolean(session.data?.user?.isAdmin);
   const reduceMotion = useReducedMotion();
   const [debugTaps, setDebugTaps] = useState(0);
   const [debugOpen, setDebugOpen] = useState(false);
@@ -114,14 +117,38 @@ export function BatchDraftRow({
         ? tReading("invalidDate")
         : issue === "future"
           ? tReading("futureDate")
-          : issue === "insulin"
-            ? tReading("unitsRequired")
-            : null;
+          : issue === "meridiem"
+            ? tOcr("timeNoMeridiem")
+            : issue === "insulin"
+              ? tReading("unitsRequired")
+              : null;
 
   const dateMissing = draft.warnings.includes("date_missing");
   const timeMissing = draft.warnings.includes("time_missing");
   const noMeridiem = draft.warnings.includes("time_without_meridiem");
+  const needsDateTimeReview =
+    draft.source !== "manual" && (!draft.measuredAt || (draft.meridiemRequired && !draft.meridiem));
   const shouldShowIssue = showIssue || draft.ocrStatus === "error";
+  const engineLabel = isAdmin ? tOcr("trainedModel") : tOcr("autoRead");
+
+  function chooseMeridiem(choice: "AM" | "PM") {
+    let next = draft.measuredAt;
+    const match = next.match(/T(\d{2}):/);
+    if (match) {
+      let hour = Number(match[1]);
+      if (choice === "PM" && hour < 12) hour += 12;
+      if (choice === "AM" && hour >= 12) hour -= 12;
+      next = next.replace(/T\d{2}:/, `T${String(hour).padStart(2, "0")}:`);
+    }
+    onUpdate({
+      measuredAt: next,
+      meridiem: choice,
+      meridiemRequired: false,
+      warnings: draft.warnings.filter((warning) => warning !== "time_without_meridiem"),
+      editedDate: true,
+      dateCheck: false,
+    });
+  }
 
   function addDose() {
     const first = activeTypes[0];
@@ -139,7 +166,7 @@ export function BatchDraftRow({
   }
 
   function tapConfidence() {
-    if (!draft.debug) return;
+    if (!isAdmin || !draft.debug) return;
     if (debugTaps + 1 >= 5) {
       setDebugOpen((value) => !value);
       setDebugTaps(0);
@@ -329,14 +356,50 @@ export function BatchDraftRow({
                     type="datetime-local"
                     value={draft.measuredAt}
                     onChange={(event) =>
-                      onUpdate({ measuredAt: event.target.value, editedDate: true, dateCheck: false })
+                      onUpdate({
+                        measuredAt: event.target.value,
+                        editedDate: true,
+                        dateCheck: false,
+                        meridiemRequired: false,
+                        meridiem: null,
+                        warnings: draft.warnings.filter(
+                          (warning) => warning !== "time_without_meridiem",
+                        ),
+                      })
                     }
                     className={cn(
                       "h-10",
                       shouldShowIssue && (issue === "date" || issue === "future") && "border-destructive",
+                      needsDateTimeReview && "border-status-high",
                       draft.dateCheck && "border-status-high",
                     )}
+                    aria-invalid={needsDateTimeReview || (shouldShowIssue && issue === "date")}
                   />
+                  {draft.meridiemRequired ? (
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[9px] font-medium text-status-high">
+                        {tOcr("timeNoMeridiem")}
+                      </span>
+                      <div className="flex gap-1" role="group" aria-label={tOcr("timeNoMeridiem")}>
+                        {(["AM", "PM"] as const).map((option) => (
+                          <button
+                            key={option}
+                            type="button"
+                            onClick={() => chooseMeridiem(option)}
+                            aria-pressed={draft.meridiem === option}
+                            className={cn(
+                              "h-7 rounded-md border px-2 text-[9px] font-semibold transition-colors",
+                              draft.meridiem === option
+                                ? "border-primary/30 bg-primary-soft text-primary"
+                                : "border-border bg-background text-muted-foreground",
+                            )}
+                          >
+                            {option}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">{tReading("contextOptional")}</Label>
@@ -579,7 +642,12 @@ export function BatchDraftRow({
                     <div className="space-y-1.5 rounded-lg bg-muted/35 px-2.5 py-2">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-[9px] text-muted-foreground">
-                          {draft.aiAssisted ? t("aiAssisted") : tOcr("trainedModel")}
+                          {draft.aiAssisted ? t("aiAssisted") : engineLabel}
+                          {isAdmin && !draft.aiAssisted && draft.engine ? (
+                            <span dir="ltr" className="ms-1 opacity-70">
+                              ({draft.engine})
+                            </span>
+                          ) : null}
                           {confidence != null ? (
                             <span className={cn("ms-1.5 font-medium", confidence >= 75 ? "text-status-inRange" : confidence >= 50 ? "text-status-high" : "text-destructive")}>
                               {confidence}%

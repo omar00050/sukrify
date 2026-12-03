@@ -4,6 +4,7 @@ importScripts("/opencv/opencv.js");
 
 const DETECT_EVERY = 8;
 const MAX_CANDIDATES = 8;
+const WARP_MARGIN = 0.08;
 
 let cvPromise = null;
 let previousGray = null;
@@ -51,6 +52,16 @@ function orderQuad(points) {
     sortedBySum[sortedBySum.length - 1],
     sortedByDiff[sortedByDiff.length - 1],
   ];
+}
+
+function expandQuad(quad, margin = WARP_MARGIN) {
+  const centerX = quad.reduce((sum, point) => sum + point.x, 0) / 4;
+  const centerY = quad.reduce((sum, point) => sum + point.y, 0) / 4;
+  const scale = 1 + margin * 2;
+  return quad.map((point) => ({
+    x: clamp(centerX + (point.x - centerX) * scale, 0, 1),
+    y: clamp(centerY + (point.y - centerY) * scale, 0, 1),
+  }));
 }
 
 function pointInQuad(point, quad) {
@@ -538,6 +549,30 @@ async function handleDetectImage(message) {
   }
 }
 
+async function warpRgbaToBlob(cv, rgba, width, height, corners, targetWidth) {
+  const geometry = quadGeometry(corners, width, height);
+  const outWidth = clamp(Math.round(targetWidth), 240, 1800);
+  const outHeight = clamp(Math.round(outWidth * (geometry.height / geometry.width)), 120, 1400);
+  const src = toCvPoints(cv, corners, width, height);
+  const dst = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, outWidth, 0, outWidth, outHeight, 0, outHeight]);
+  const transform = cv.getPerspectiveTransform(src, dst);
+  const warped = new cv.Mat();
+  try {
+    cv.warpPerspective(rgba, warped, transform, new cv.Size(outWidth, outHeight), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+    const outputCanvas = new OffscreenCanvas(outWidth, outHeight);
+    const outputContext = outputCanvas.getContext("2d");
+    const output = new ImageData(new Uint8ClampedArray(warped.data), outWidth, outHeight);
+    outputContext.putImageData(output, 0, 0);
+    const blob = await outputCanvas.convertToBlob({ type: "image/jpeg", quality: 0.92 });
+    return { blob, width: outWidth, height: outHeight };
+  } finally {
+    src.delete();
+    dst.delete();
+    transform.delete();
+    warped.delete();
+  }
+}
+
 async function handleWarp(message) {
   const cv = await ready();
   const bitmap = message.bitmap;
@@ -549,34 +584,37 @@ async function handleWarp(message) {
   const image = context.getImageData(0, 0, width, height);
   bitmap.close?.();
   const rgba = cv.matFromImageData(image);
-  const geometry = quadGeometry(message.corners, width, height);
-  const outWidth = clamp(Math.round(message.targetWidth ?? 900), 240, 1400);
-  const outHeight = clamp(Math.round(outWidth * (geometry.height / geometry.width)), 120, 1000);
-  const src = toCvPoints(cv, message.corners, width, height);
-  const dst = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, outWidth, 0, outWidth, outHeight, 0, outHeight]);
-  const transform = cv.getPerspectiveTransform(src, dst);
-  const warped = new cv.Mat();
+  const targetWidth = message.targetWidth ?? 900;
+  const expansion = 1 + WARP_MARGIN * 2;
   try {
-    cv.warpPerspective(rgba, warped, transform, new cv.Size(outWidth, outHeight), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
-    const outputCanvas = new OffscreenCanvas(outWidth, outHeight);
-    const outputContext = outputCanvas.getContext("2d");
-    const output = new ImageData(
-      new Uint8ClampedArray(warped.data),
-      outWidth,
-      outHeight,
+    const expanded = await warpRgbaToBlob(
+      cv,
+      rgba,
+      width,
+      height,
+      expandQuad(message.corners),
+      targetWidth * expansion,
     );
-    outputContext.putImageData(output, 0, 0);
-    const blob = await outputCanvas.convertToBlob({ type: "image/jpeg", quality: 0.92 });
-    return { id: message.id, type: "warp", blob, width: outWidth, height: outHeight };
+    const ocr = await warpRgbaToBlob(
+      cv,
+      rgba,
+      width,
+      height,
+      message.corners,
+      targetWidth,
+    );
+    return {
+      id: message.id,
+      type: "warp",
+      blob: expanded.blob,
+      ocrBlob: ocr.blob,
+      width: expanded.width,
+      height: expanded.height,
+    };
   } finally {
     rgba.delete();
-    src.delete();
-    dst.delete();
-    transform.delete();
-    warped.delete();
   }
 }
-
 async function handleReset(message) {
   if (previousGray) previousGray.delete();
   previousGray = null;

@@ -46,7 +46,7 @@ export function LanguageSwitcher() {
           size="sm"
           onClick={switchLocale}
           disabled={pending}
-          aria-label={`${t("language")}: ${target === "ar" ? t("arabic") : t("english")}`}
+          aria-label={`${t("language")}: ${target === "ar" ? t("arabic") : t("english")} (${target === "ar" ? "ع" : "EN"})`}
           className="h-11 gap-1.5 px-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
         >
           <Languages className="h-4 w-4" />

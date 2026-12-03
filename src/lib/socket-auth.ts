@@ -7,7 +7,7 @@ function getSecret(): Uint8Array {
 }
 
 export async function createSocketToken(userId: string): Promise<string> {
-  return new SignJWT({ scope: "sokra-socket" })
+  return new SignJWT({ scope: "sukrify-socket" })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
     .setIssuedAt()
@@ -19,7 +19,7 @@ export async function verifySocketToken(token: string | undefined): Promise<stri
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, getSecret());
-    if (payload.scope !== "sokra-socket" || !payload.sub) return null;
+    if (payload.scope !== "sukrify-socket" || !payload.sub) return null;
     return payload.sub;
   } catch {
     return null;

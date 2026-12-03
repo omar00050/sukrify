@@ -5,6 +5,8 @@ import { absoluteUrl } from "@/lib/seo";
 const PRIORITY: Record<SeoPage, number> = {
   home: 1,
   about: 0.7,
+  guide: 0.8,
+  sitemap: 0.4,
   terms: 0.4,
   privacy: 0.4,
   login: 0.4,
@@ -14,6 +16,8 @@ const PRIORITY: Record<SeoPage, number> = {
 const CHANGE_FREQUENCY: Record<SeoPage, "weekly" | "monthly" | "yearly"> = {
   home: "weekly",
   about: "monthly",
+  guide: "monthly",
+  sitemap: "monthly",
   terms: "yearly",
   privacy: "yearly",
   login: "monthly",

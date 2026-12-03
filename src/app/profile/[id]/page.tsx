@@ -3,8 +3,8 @@ import { ProfilePage } from "@/components/profile/profile-page";
 
 export async function generateMetadata(): Promise<Metadata> {
   return {
-    title: { absolute: "Sokra — Health profile" },
-    description: "A private health profile shared through Sokra.",
+    title: { absolute: "Sukrify — Health profile" },
+    description: "A private health profile shared through Sukrify.",
     robots: { index: false, follow: false, nocache: true, noarchive: true },
   };
 }

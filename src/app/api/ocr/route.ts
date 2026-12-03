@@ -128,7 +128,9 @@ export async function POST(request: Request) {
         dateFormat,
         appUrl: env.NEXT_PUBLIC_APP_URL,
         openRouterKey: env.OPENROUTER_API_KEY,
-        geminiKey: env.GEMINI_API_KEY,
+        geminiKeys: [env.GEMINI_API_KEY, env.GEMINI_API_KEY_1, env.GEMINI_API_KEY_2]
+          .map((key) => key.trim())
+          .filter(Boolean),
         device: body.device ?? undefined,
       });
       if (result.notice) {

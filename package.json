@@ -1,11 +1,11 @@
 {
-  "name": "sokra",
-  "version": "1.1.0",
+  "name": "sukrify",
+  "version": "1.2.0",
   "private": true,
-  "description": "Sokra — private blood glucose tracking for people with diabetes.",
+  "description": "Sukrify — private blood glucose tracking for people with diabetes.",
   "scripts": {
     "dev": "cross-env NODE_ENV=development tsx server.ts",
-    "build": "prisma generate && node scripts/copy-opencv.mjs && node scripts/build-ocr-workers.mjs && next build && npm run build:server && npm run build:pwa",
+    "build": "node scripts/build-brand-assets.mjs && prisma generate && node scripts/copy-opencv.mjs && node scripts/build-ocr-workers.mjs && next build && npm run build:server && npm run build:pwa && node scripts/build-security-txt.mjs",
     "start": "cross-env NODE_ENV=production node dist-server/server.cjs",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -13,7 +13,6 @@
     "db:studio": "prisma studio",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "icons": "node scripts/generate-icons.mjs",
     "og:generate": "tsx scripts/generate-og.ts",
     "assets:tesseract": "node scripts/copy-tesseract.mjs",
     "build:server": "node scripts/build-server.mjs",
@@ -22,7 +21,9 @@
     "assets:opencv": "node scripts/copy-opencv.mjs",
     "build:ocr": "node scripts/build-ocr-workers.mjs",
     "ocr:accuracy": "node scripts/ocr-accuracy.mjs",
-    "ocr:ai-benchmark": "node scripts/ocr-ai-benchmark.mjs"
+    "ocr:ai-benchmark": "node scripts/ocr-ai-benchmark.mjs",
+    "guide:screenshots": "node scripts/guide-screenshots.mjs",
+    "brand:assets": "node scripts/build-brand-assets.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",

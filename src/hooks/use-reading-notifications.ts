@@ -8,7 +8,7 @@ import { formatGlucose, getReadingStatus } from "@/lib/glucose";
 import type { AppLocale } from "@/lib/dates";
 
 export function notificationPreferenceKey(patientId: string): string {
-  return `sokra.notifications.${patientId}`;
+  return `sukrify.notifications.${patientId}`;
 }
 
 export function useReadingNotifications({
@@ -89,7 +89,7 @@ export function useReadingNotifications({
           body: t("notificationBody", { value, unit, status }),
           icon: "/icons/icon-192.png",
           badge: "/favicon-32.png",
-          tag: `sokra-reading-${reading.id}`,
+          tag: `sukrify-reading-${reading.id}`,
           lang: locale,
           data: { url: window.location.href },
         };

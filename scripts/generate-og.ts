@@ -6,10 +6,9 @@ import { SEO_CONTENT, SEO_PAGES, type SeoPage } from "../src/content/seo";
 import type { AppLocale } from "../src/lib/dates";
 
 const root = process.cwd();
-const outputRoot = path.join(root, "public", "og");
-const OG_VERSION = "2";
+const outputRoot = path.join(root, "public", "og", "base");
 
-const FONT_WEIGHTS = [
+const IBM_WEIGHTS = [
   { weight: 400, file: "IBMPlexSansArabic-Regular.ttf" },
   { weight: 500, file: "IBMPlexSansArabic-Medium.ttf" },
   { weight: 600, file: "IBMPlexSansArabic-SemiBold.ttf" },
@@ -19,12 +18,12 @@ const FONT_WEIGHTS = [
 const TAGLINES = {
   ar: {
     header: "سجّل السكر بوضوح",
-    eyebrow: "Sokra · مجاني بلا إعلانات",
-    footer: "خصوصية أولاً · مفتوح المصدر",
+    eyebrow: "سُكريفاي · مجاني بلا إعلانات",
+    footer: "الخصوصية أولاً · مفتوح المصدر",
   },
   en: {
     header: "Glucose, made clear",
-    eyebrow: "Sokra · free, no ads",
+    eyebrow: "Sukrify · free, no ads",
     footer: "Privacy first · open source",
   },
 } as const;
@@ -39,29 +38,36 @@ function escapeHtml(value: string): string {
 
 async function buildFontCss(): Promise<string> {
   const faces = await Promise.all(
-    FONT_WEIGHTS.map(async ({ weight, file }) => {
+    IBM_WEIGHTS.map(async ({ weight, file }) => {
       const data = await readFile(path.join(root, "public", "fonts", file));
       return `@font-face {
-  font-family: "Sokra Arabic";
+  font-family: "Sukrify Arabic";
   font-style: normal;
   font-weight: ${weight};
   src: url(data:font/ttf;base64,${data.toString("base64")}) format("truetype");
 }`;
     }),
   );
+  const poppins = await readFile(
+    path.join(root, "public", "fonts", "Poppins-ExtraBold.ttf"),
+  );
+  faces.push(`@font-face {
+  font-family: "Sukrify Display";
+  font-style: normal;
+  font-weight: 800;
+  src: url(data:font/ttf;base64,${poppins.toString("base64")}) format("truetype");
+}`);
   return faces.join("\n");
 }
 
 function renderHtml({
   locale,
   page,
-  domain,
   logoDataUrl,
   fontCss,
 }: {
   locale: AppLocale;
   page: SeoPage;
-  domain: string;
   logoDataUrl: string;
   fontCss: string;
 }): string {
@@ -69,7 +75,11 @@ function renderHtml({
   const taglines = TAGLINES[locale];
   const isRtl = locale === "ar";
   const titleSize = copy.title.length > 34 ? 56 : 68;
-  const eyebrowStyle = isRtl ? "" : "letter-spacing:2px;text-transform:uppercase;";
+  const bodyFont = isRtl ? '"Sukrify Arabic"' : '"Sukrify Display"';
+  const textFont = isRtl ? '"Sukrify Arabic"' : '"Inter", "Sukrify Arabic"';
+  const eyebrowStyle = isRtl
+    ? ""
+    : "letter-spacing:2px;text-transform:uppercase;font-family:'Inter','Sukrify Arabic';font-weight:700;";
 
   return `<!doctype html>
 <html lang="${locale}" dir="${isRtl ? "rtl" : "ltr"}">
@@ -81,52 +91,42 @@ ${fontCss}
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body { width: 1200px; height: 630px; }
 body {
-  background: #f7fbfa;
-  color: #102823;
-  font-family: "Sokra Arabic", sans-serif;
+  background: #F8FBFF;
+  color: #0A1A3A;
+  font-family: ${textFont};
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 .canvas { position: relative; display: flex; flex-direction: column; width: 1200px; height: 630px; overflow: hidden; }
-.blob { position: absolute; top: -210px; inset-inline-end: -160px; width: 520px; height: 520px; border-radius: 50%; background: #d8f3ee; opacity: 0.75; }
-.ring { position: absolute; bottom: -180px; inset-inline-start: -120px; width: 360px; height: 360px; border-radius: 50%; border: 2px solid #cfe4df; }
-header { position: relative; display: flex; align-items: center; gap: 18px; padding: 54px 64px 0; }
-.logo { width: 72px; height: 72px; border-radius: 20px; }
-.brand { display: flex; flex-direction: column; text-align: start; }
-.brand-name { font-size: 34px; font-weight: 600; line-height: 1; }
-.brand-tag { margin-top: 7px; font-size: 18px; color: #5d746d; }
-main { position: relative; display: flex; flex-direction: column; flex: 1; justify-content: center; padding: 0 64px 30px; max-width: 1078px; }
+.blob { position: absolute; top: -230px; inset-inline-end: -150px; width: 540px; height: 540px; border-radius: 50%; background: #E2ECFF; opacity: .85; }
+.ring { position: absolute; bottom: -190px; inset-inline-start: -130px; width: 380px; height: 380px; border-radius: 50%; border: 2px solid #D4E7F5; }
+.teal { position: absolute; top: 118px; inset-inline-end: 74px; width: 13px; height: 13px; border-radius: 50%; background: #00A3B5; }
+header { position: relative; display: flex; align-items: center; gap: 18px; padding: 48px 64px 0; }
+.logo { height: 62px; width: auto; }
+main { position: relative; display: flex; flex-direction: column; flex: 1; justify-content: center; padding: 0 64px 26px; max-width: 1080px; }
 .eyebrow { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
-.eyebrow-bar { flex-shrink: 0; width: 44px; height: 8px; border-radius: 999px; background: #0f766e; }
-.eyebrow-text { font-size: 20px; font-weight: 600; color: #0f766e; ${eyebrowStyle} }
-.title { max-width: 1000px; font-size: ${titleSize}px; font-weight: 600; line-height: 1.28; letter-spacing: ${isRtl ? "-1px" : "-2px"}; text-align: start; }
-.subtitle { max-width: 940px; margin-top: 24px; font-size: 28px; line-height: 1.5; color: #5d746d; text-align: start; }
-footer { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 0 64px 42px; font-size: 18px; color: #5d746d; }
-.site { display: flex; align-items: center; gap: 10px; }
-.dot { flex-shrink: 0; width: 10px; height: 10px; border-radius: 50%; background: #0f766e; }
-.domain { direction: ltr; unicode-bidi: isolate; }
+.eyebrow-bar { flex-shrink: 0; width: 44px; height: 8px; border-radius: 999px; background: #00A3B5; }
+.eyebrow-text { font-size: 19px; font-weight: 600; color: #0B5D8A; ${eyebrowStyle} }
+.title { max-width: 1010px; font-family: ${bodyFont}; font-size: ${titleSize}px; font-weight: ${isRtl ? 700 : 800}; line-height: 1.24; letter-spacing: ${isRtl ? "-1px" : "-2.2px"}; text-align: start; color: #08122B; }
+.subtitle { max-width: 940px; margin-top: 22px; font-family: ${textFont}; font-size: 27px; font-weight: 500; line-height: 1.5; color: #53647F; text-align: start; letter-spacing: 0; }
+footer { position: relative; display: flex; align-items: center; justify-content: ${isRtl ? "flex-start" : "flex-end"}; padding: 0 64px 40px; font-size: 17px; color: #53647F; font-family: ${textFont}; font-weight: 500; }
 </style>
 </head>
 <body>
 <div class="canvas">
   <div class="blob"></div>
   <div class="ring"></div>
+  <div class="teal"></div>
   <header>
     <img class="logo" src="${logoDataUrl}" alt="" />
-    <div class="brand">
-      <span class="brand-name">Sokra</span>
-      <span class="brand-tag">${escapeHtml(taglines.header)}</span>
-    </div>
+    <span style="font-size:16px;color:#53647F;font-family:${textFont};font-weight:500;">${escapeHtml(taglines.header)}</span>
   </header>
   <main>
     <div class="eyebrow"><span class="eyebrow-bar"></span><span class="eyebrow-text">${escapeHtml(taglines.eyebrow)}</span></div>
     <div class="title">${escapeHtml(copy.title)}</div>
     <div class="subtitle">${escapeHtml(copy.ogSubtitle)}</div>
   </main>
-  <footer>
-    <div class="site"><span class="dot"></span><span class="domain">${escapeHtml(domain)}</span></div>
-    <span>${escapeHtml(taglines.footer)}</span>
-  </footer>
+  <footer><span>${escapeHtml(taglines.footer)}</span></footer>
 </div>
 </body>
 </html>`;
@@ -144,50 +144,51 @@ async function launchBrowser(): Promise<Browser> {
   }
 }
 
+async function imageDataUrl(file: string): Promise<string> {
+  const data = await readFile(path.join(root, file));
+  return `data:image/png;base64,${data.toString("base64")}`;
+}
+
 async function main() {
-  const siteUrl = (process.env.NEXT_PUBLIC_APP_URL?.trim() || "http://localhost:3000").replace(
-    /\/+$/,
-    "",
-  );
-  const domain = new URL(siteUrl).host;
+  await mkdir(outputRoot, { recursive: true });
   const fontCss = await buildFontCss();
-  const logo = await readFile(path.join(root, "public", "icons", "icon-512.png"));
-  const logoDataUrl = `data:image/png;base64,${logo.toString("base64")}`;
+  const logos = {
+    ar: await imageDataUrl("public/brand/logo-ar-light@2x.png"),
+    en: await imageDataUrl("public/brand/logo-en-light@2x.png"),
+  };
 
   const browser = await launchBrowser();
   try {
     const context = await browser.newContext({
       viewport: { width: 1200, height: 630 },
       deviceScaleFactor: 1,
-      colorScheme: "light",
     });
     const page = await context.newPage();
-    for (const locale of ["ar", "en"] as const) {
-      const localeDir = path.join(outputRoot, locale);
-      await mkdir(localeDir, { recursive: true });
-      for (const seoPage of SEO_PAGES) {
-        await page.setContent(renderHtml({ locale, page: seoPage, domain, logoDataUrl, fontCss }), {
-          waitUntil: "load",
+    for (const pageId of SEO_PAGES) {
+      for (const locale of ["ar", "en"] as const) {
+        const html = renderHtml({
+          locale,
+          page: pageId,
+          logoDataUrl: logos[locale],
+          fontCss,
         });
-        await page.evaluate(async () => {
-          await document.fonts.ready;
-          await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          );
+        await page.setContent(html, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({
+          path: path.join(outputRoot, `${pageId}-${locale}.png`),
+          type: "png",
+          clip: { x: 0, y: 0, width: 1200, height: 630 },
         });
-        const target = path.join(localeDir, `${seoPage}.png`);
-        await page.screenshot({ path: target, type: "png" });
-        console.log(`[og] ${locale}/${seoPage}.png (v${OG_VERSION}, ${domain})`);
+        console.log(`[og] ${pageId}-${locale}.png`);
       }
     }
     await context.close();
   } finally {
     await browser.close();
   }
-  console.log(`[og] Generated ${SEO_PAGES.length * 2} images in public/og (version ${OG_VERSION})`);
 }
 
 main().catch((error) => {
-  console.error("[og] Generation failed", error);
+  console.error("[og]", error);
   process.exit(1);
 });

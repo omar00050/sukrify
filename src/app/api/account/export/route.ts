@@ -73,7 +73,7 @@ export async function GET(request: Request) {
 
     if (format === "json") {
       const payload = {
-        app: "Sokra",
+        app: "Sukrify",
         exportedAt: exportedAt.toISOString(),
         account: {
           email: user.email,
@@ -121,7 +121,7 @@ export async function GET(request: Request) {
       return new Response(JSON.stringify(payload, null, 2), {
         headers: {
           "Content-Type": "application/json; charset=utf-8",
-          "Content-Disposition": `attachment; filename="sokra-export-${dateLabel}.json"`,
+          "Content-Disposition": `attachment; filename="sukrify-export-${dateLabel}.json"`,
           "Cache-Control": "no-store",
         },
       });
@@ -201,7 +201,7 @@ export async function GET(request: Request) {
     return new Response(`\uFEFF${rows.join("\r\n")}\r\n`, {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="sokra-export-${dateLabel}.csv"`,
+        "Content-Disposition": `attachment; filename="sukrify-export-${dateLabel}.csv"`,
         "Cache-Control": "no-store",
       },
     });

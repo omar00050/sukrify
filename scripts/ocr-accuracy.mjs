@@ -11,6 +11,8 @@ const ORIGIN = `http://127.0.0.1:${PORT}`;
 const CACHE_DIR = path.join(ROOT, ".screenshots");
 const HYBRID_BUNDLE = path.join(CACHE_DIR, "ocr-hybrid.js");
 const VERBOSE = process.argv.includes("--verbose");
+const SAVE_WARPS = process.argv.includes("--save-warps");
+const ORIGINALS_ONLY = process.argv.includes("--originals-only");
 
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 if (!fs.existsSync(path.join(ROOT, "public/opencv/opencv.js"))) {
@@ -21,7 +23,7 @@ await build({
   entryPoints: [path.join(ROOT, "src/lib/ocr/hybrid-extractor.ts")],
   bundle: true,
   format: "iife",
-  globalName: "SokraOcr",
+  globalName: "SukrifyOcr",
   platform: "browser",
   alias: { "@": path.join(ROOT, "src") },
   define: { "process.env.NODE_ENV": '"production"' },
@@ -95,6 +97,12 @@ function scorePhoto(photo, result) {
         norm: `${String(result.time.hour).padStart(2, "0")}:${String(result.time.minute).padStart(2, "0")}`,
       }
     : null;
+  const expectedMeridiem = photo.time
+    ? String(photo.time).match(/(AM|PM)/i)?.[1]?.toUpperCase() ?? null
+    : null;
+  const actualMeridiem =
+    result?.meridiem ??
+    (result?.timeRaw ? String(result.timeRaw).match(/(AM|PM)/i)?.[1]?.toUpperCase() ?? null : null);
   const valueOk = photo.special
     ? result?.special === photo.special
     : result?.value === photo.value;
@@ -102,6 +110,7 @@ function scorePhoto(photo, result) {
     value: valueOk,
     date: photo.date ? (dateRaw ?? null) === photo.date : null,
     time: photo.time ? (time?.norm ?? null) === normalizeTime(photo.time) : null,
+    ampm: expectedMeridiem ? actualMeridiem === expectedMeridiem : null,
     dateRaw,
     timeText: time?.norm ?? null,
   };
@@ -143,10 +152,17 @@ function parseTimeField(raw) {
 function scoreHybrid(photo, extraction) {
   const date = parseDateField(extraction?.fields?.date?.raw);
   const time = parseTimeField(extraction?.fields?.time?.raw);
+  const expectedMeridiem = photo.time
+    ? String(photo.time).match(/(AM|PM)/i)?.[1]?.toUpperCase() ?? null
+    : null;
+  const actualMeridiem = extraction?.fields?.time?.raw
+    ? String(extraction.fields.time.raw).match(/(AM|PM)/i)?.[1]?.toUpperCase() ?? null
+    : null;
   const outcome = {
     value: extraction?.value === photo.value,
     date: photo.date ? (date ?? null) === photo.date : null,
     time: photo.time ? (time ?? null) === normalizeTime(photo.time) : null,
+    ampm: expectedMeridiem ? actualMeridiem === expectedMeridiem : null,
     dateRaw: date,
     timeText: time,
     engine: extraction?.engine,
@@ -201,7 +217,7 @@ await page.goto(ORIGIN);
 await page.addScriptTag({ url: "/hybrid.js" });
 
 const { originals, synthetic: syntheticResults, variations } = await page.evaluate(
-  async ({ realItems, syntheticItems }) => {
+  async ({ realItems, syntheticItems, saveWarps, originalsOnly }) => {
     const makeWorker = (url) => {
       const worker = new Worker(url);
       let id = 0;
@@ -227,7 +243,7 @@ const { originals, synthetic: syntheticResults, variations } = await page.evalua
 
     const cv = makeWorker("/ocr/opencv-lcd.worker.js");
     const seg = makeWorker("/ocr/seven-segment.worker.js");
-    const extractor = new globalThis.SokraOcr.HybridMeterExtractor();
+    const extractor = new globalThis.SukrifyOcr.HybridMeterExtractor();
 
     const loadImage = (b64, mime = "image/jpeg") =>
       new Promise((resolve, reject) => {
@@ -274,6 +290,14 @@ const { originals, synthetic: syntheticResults, variations } = await page.evalua
 
     const toBlob = (canvas, type = "image/jpeg", quality = 0.92) =>
       new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+
+    const toBase64 = (blob) =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
 
     const filtered = async (image, filter, scale = 1) => {
       const canvas = document.createElement("canvas");
@@ -407,21 +431,29 @@ const { originals, synthetic: syntheticResults, variations } = await page.evalua
       );
       let custom = null;
       try {
-        custom = (await decodeBlob(warp.blob, true)).result;
+        custom = (await decodeBlob(warp.ocrBlob ?? warp.blob, true)).result;
       } catch (error) {
         custom = { error: String(error) };
       }
       let hybrid = null;
       try {
         hybrid = await extractor.extract({
-          image: warp.blob,
+          image: warp.ocrBlob ?? warp.blob,
+          detailImage: warp.blob,
           timeZone: "Africa/Cairo",
           dateFormat: "MD",
         });
       } catch (error) {
         hybrid = { error: String(error) };
       }
-      originalResults.push({ name: item.name, detected: true, custom, hybrid });
+      originalResults.push({
+        name: item.name,
+        detected: true,
+        custom,
+        hybrid,
+        warpB64: saveWarps ? await toBase64(warp.blob) : undefined,
+      });
+      if (originalsOnly) continue;
       for (const [label, factory] of Object.entries(variationFactories)) {
         try {
           const blob = await factory(image);
@@ -449,7 +481,7 @@ const { originals, synthetic: syntheticResults, variations } = await page.evalua
             },
             [variedWarpBitmap],
           );
-          const decoded = (await decodeBlob(variedWarp.blob)).result;
+          const decoded = (await decodeBlob(variedWarp.ocrBlob ?? variedWarp.blob)).result;
           variationResults.push({
             name: item.name,
             photoIndex,
@@ -488,17 +520,30 @@ const { originals, synthetic: syntheticResults, variations } = await page.evalua
       variations: variationResults,
     };
   },
-  { realItems, syntheticItems },
+  { realItems, syntheticItems, saveWarps: SAVE_WARPS, originalsOnly: ORIGINALS_ONLY },
 );
+
+if (SAVE_WARPS) {
+  const dir = path.join(CACHE_DIR, "warp-check");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const entry of originals) {
+    if (!entry.warpB64) continue;
+    const name = entry.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
+    fs.writeFileSync(path.join(dir, `${name}.jpg`), Buffer.from(entry.warpB64, "base64"));
+  }
+  console.log(`Saved warped images to ${path.relative(ROOT, dir)}`);
+}
 
 function summarize(rows) {
   const value = rows.filter((row) => row.value === true).length;
   const dateRows = rows.filter((row) => row.date != null);
   const timeRows = rows.filter((row) => row.time != null);
+  const ampmRows = rows.filter((row) => row.ampm != null);
   return {
     value: `${value}/${rows.length}`,
     date: `${dateRows.filter((row) => row.date).length}/${dateRows.length}`,
     time: `${timeRows.filter((row) => row.time).length}/${timeRows.length}`,
+    ampm: `${ampmRows.filter((row) => row.ampm).length}/${ampmRows.length}`,
     full: `${rows.filter((row) => row.full).length}/${rows.length}`,
   };
 }
@@ -538,6 +583,7 @@ for (const entry of variations) {
   } else {
     const failed = { value: false, date: photo.date ? false : null, time: photo.time ? false : null, dateRaw: null, timeText: null };
     failed.full = false;
+    failed.ampm = photo.time ? false : null;
     outcome = failed;
   }
   if (!variationGroups.has(entry.variant)) variationGroups.set(entry.variant, []);

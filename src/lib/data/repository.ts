@@ -300,7 +300,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: {
         "content-type": "application/json",
-        "x-sokra-client-id": getClientId(),
+        "x-sukrify-client-id": getClientId(),
         ...init?.headers,
       },
       cache: "no-store",

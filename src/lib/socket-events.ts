@@ -50,15 +50,15 @@ type InternalEmitter = (patientId: string, event: PatientEventInput) => Promise<
 
 declare global {
   // eslint-disable-next-line no-var
-  var __sokraEmitPatientEvent: InternalEmitter | undefined;
+  var __sukrifyEmitPatientEvent: InternalEmitter | undefined;
   // eslint-disable-next-line no-var
-  var __sokraSocketServer: unknown;
+  var __sukrifySocketServer: unknown;
 }
 
 export async function emitPatientEvent(patientId: string, event: PatientEventInput) {
-  if (globalThis.__sokraEmitPatientEvent) {
+  if (globalThis.__sukrifyEmitPatientEvent) {
     try {
-      await globalThis.__sokraEmitPatientEvent(patientId, event);
+      await globalThis.__sukrifyEmitPatientEvent(patientId, event);
       return;
     } catch (error) {
       console.error("[socket] direct emit failed", error);
@@ -73,7 +73,7 @@ export async function emitPatientEvent(patientId: string, event: PatientEventInp
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-sokra-internal": secret,
+        "x-sukrify-internal": secret,
       },
       body: JSON.stringify({ patientId, event }),
     });

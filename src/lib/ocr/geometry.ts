@@ -14,6 +14,8 @@ export interface Point {
 
 export type Quad = [Point, Point, Point, Point];
 
+export const WARP_MARGIN = 0.08;
+
 export function computeObjectFitRect({
   containerWidth,
   containerHeight,
@@ -64,6 +66,16 @@ export function mirrorPointX(point: Point): Point {
 
 export function mirrorQuadX(quad: Quad): Quad {
   return quad.map(mirrorPointX) as Quad;
+}
+
+export function expandQuad(quad: Quad, margin = 0.08): Quad {
+  const centerX = quad.reduce((sum, point) => sum + point.x, 0) / 4;
+  const centerY = quad.reduce((sum, point) => sum + point.y, 0) / 4;
+  const scale = 1 + margin * 2;
+  return quad.map((point) => ({
+    x: Math.min(1, Math.max(0, centerX + (point.x - centerX) * scale)),
+    y: Math.min(1, Math.max(0, centerY + (point.y - centerY) * scale)),
+  })) as Quad;
 }
 
 export function mirrorNormalizedRect<T extends { x: number; width: number }>(rect: T): T {

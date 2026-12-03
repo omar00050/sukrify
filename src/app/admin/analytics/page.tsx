@@ -391,6 +391,7 @@ export default async function AdminAnalyticsPage({
             <thead>
               <tr className="border-b border-border/60 text-[10px] uppercase tracking-wide text-muted-foreground">
                 <th className="px-2 py-2 text-start font-medium">{t("aiProvider")}</th>
+                <th className="px-2 py-2 text-start font-medium">{t("aiKey")}</th>
                 <th className="px-2 py-2 text-start font-medium">{t("aiModel")}</th>
                 <th className="px-2 py-2 text-end font-medium">{t("aiRequests")}</th>
                 <th className="px-2 py-2 text-end font-medium">{t("aiSuccessRate")}</th>
@@ -401,17 +402,18 @@ export default async function AdminAnalyticsPage({
             <tbody>
               {aiStats.providers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                  <td colSpan={7} className="px-2 py-6 text-center text-[11px] text-muted-foreground">
                     {t("aiNoData")}
                   </td>
                 </tr>
               ) : (
                 aiStats.providers.map((provider) => (
                   <tr
-                    key={`${provider.provider}:${provider.model}`}
+                    key={`${provider.provider}:${provider.model}:${provider.keyIndex}`}
                     className="border-b border-border/40 last:border-0"
                   >
                     <td className="px-2 py-2.5 font-medium">{provider.provider}</td>
+                    <td className="numeric px-2 py-2.5 text-muted-foreground">{provider.keyIndex}</td>
                     <td dir="ltr" className="px-2 py-2.5 text-muted-foreground">
                       {provider.model || "-"}
                     </td>
@@ -439,6 +441,71 @@ export default async function AdminAnalyticsPage({
             </tbody>
           </table>
         </div>
+
+        {aiStats.keyStates.length > 0 ? (
+          <div className="mt-4 overflow-x-auto">
+            <p className="mb-2 text-[11px] font-medium">{t("aiKeyStatesTitle")}</p>
+            <table className="w-full min-w-[560px] text-start text-[12px]">
+              <thead>
+                <tr className="border-b border-border/60 text-[10px] uppercase tracking-wide text-muted-foreground">
+                  <th className="px-2 py-2 text-start font-medium">{t("aiProvider")}</th>
+                  <th className="px-2 py-2 text-start font-medium">{t("aiKey")}</th>
+                  <th className="px-2 py-2 text-start font-medium">{t("aiModel")}</th>
+                  <th className="px-2 py-2 text-start font-medium">{t("aiKeyStatus")}</th>
+                  <th className="px-2 py-2 text-start font-medium">{t("aiKeyLastUsed")}</th>
+                  <th className="px-2 py-2 text-end font-medium">{t("aiKeyCounts")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {aiStats.keyStates.map((state) => {
+                  const cooling = state.resetAt ? new Date(state.resetAt).getTime() > Date.now() : false;
+                  return (
+                    <tr
+                      key={`${state.provider}:${state.model}:${state.keyIndex}`}
+                      className="border-b border-border/40 last:border-0"
+                    >
+                      <td className="px-2 py-2 font-medium">{state.provider}</td>
+                      <td className="numeric px-2 py-2 text-muted-foreground">{state.keyIndex}</td>
+                      <td dir="ltr" className="px-2 py-2 text-muted-foreground">
+                        {state.model || "-"}
+                      </td>
+                      <td className="px-2 py-2">
+                        {cooling ? (
+                          <span className="text-status-high">
+                            {t("aiKeyCooldown", {
+                              time: new Date(state.resetAt!).toLocaleString(
+                                locale === "ar" ? "ar-EG" : "en-US",
+                                { dateStyle: "short", timeStyle: "short" },
+                              ),
+                            })}
+                          </span>
+                        ) : (
+                          <span className="text-status-inRange">{t("aiKeyOk")}</span>
+                        )}
+                        {state.reason ? (
+                          <span dir="ltr" className="ms-1.5 text-[10px] text-muted-foreground">
+                            {state.reason}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="px-2 py-2 text-muted-foreground">
+                        {state.lastUsedAt
+                          ? new Date(state.lastUsedAt).toLocaleString(
+                              locale === "ar" ? "ar-EG" : "en-US",
+                              { dateStyle: "short", timeStyle: "short" },
+                            )
+                          : "-"}
+                      </td>
+                      <td className="numeric px-2 py-2 text-end text-muted-foreground">
+                        {numberFormat.format(state.successCount)} / {numberFormat.format(state.failureCount)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
 
         {aiStats.openCodeDaily.length > 0 ? (
           <div className="mt-4 overflow-x-auto">

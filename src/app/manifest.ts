@@ -3,15 +3,15 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "Sokra",
-    short_name: "Sokra",
+    name: "Sukrify — سُكريفاي",
+    short_name: "Sukrify",
     description:
       "تتبّع قراءات سكر الدم، افهم الاتجاهات، وشارك ملفاً واضحاً مع طبيبك. Log blood glucose readings, track trends, and share a clear profile with your doctor.",
     start_url: "/dashboard",
     scope: "/",
     display: "standalone",
-    background_color: "#f7fbfa",
-    theme_color: "#0f766e",
+    background_color: "#F7FAFF",
+    theme_color: "#03276D",
     lang: "ar",
     dir: "rtl",
     orientation: "portrait-primary",

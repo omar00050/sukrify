@@ -1,5 +1,6 @@
 import { ExternalLink, HeartHandshake, NotebookPen, ShieldCheck } from "lucide-react";
 import { Camera, Code2, Gauge, Images, LineChart, Share2 } from "lucide-react";
+import { LogoMark } from "@/components/brand/logo";
 import { ABOUT_COPY } from "@/content/about";
 import { AUTHOR_NAME, AUTHOR_URL, ORGANIZATION_NAME, ORGANIZATION_URL } from "@/lib/seo";
 import type { AppLocale } from "@/lib/dates";
@@ -14,6 +15,7 @@ export function AboutContent({ locale }: { locale: AppLocale }) {
       <section className="relative overflow-hidden border-b border-border/50">
         <div className="pointer-events-none absolute inset-0 medical-grid opacity-30" aria-hidden="true" />
         <div className="container relative max-w-4xl py-12 sm:py-16">
+          <LogoMark size={54} label={locale === "ar" ? "سُكريفاي" : "Sukrify"} className="mb-5" />
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">
             {copy.eyebrow}
           </p>

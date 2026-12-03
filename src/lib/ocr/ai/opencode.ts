@@ -238,7 +238,7 @@ export async function tryOpenCode({
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
-          "User-Agent": "sokra-ocr/1.0",
+          "User-Agent": "sukrify-ocr/1.0",
         },
         body: JSON.stringify({
           model,

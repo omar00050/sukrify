@@ -21,7 +21,7 @@ export interface BeforeInstallPromptEvent extends Event {
 
 declare global {
   interface Window {
-    __sokraInstallPrompt?: BeforeInstallPromptEvent | null;
+    __sukrifyInstallPrompt?: BeforeInstallPromptEvent | null;
   }
 }
 
@@ -65,29 +65,29 @@ export function InstallProvider({ children }: { children: React.ReactNode }) {
         ),
       );
       setDismissed(window.localStorage.getItem(INSTALL_DISMISS_KEY) === "1");
-      setDeferred(window.__sokraInstallPrompt ?? null);
+      setDeferred(window.__sukrifyInstallPrompt ?? null);
       setReady(true);
     };
     sync();
 
-    const onPromptAvailable = () => setDeferred(window.__sokraInstallPrompt ?? null);
+    const onPromptAvailable = () => setDeferred(window.__sukrifyInstallPrompt ?? null);
     const onBeforeInstall = (event: Event) => {
       event.preventDefault();
-      window.__sokraInstallPrompt = event as BeforeInstallPromptEvent;
+      window.__sukrifyInstallPrompt = event as BeforeInstallPromptEvent;
       onPromptAvailable();
     };
     const onInstalled = () => {
-      window.__sokraInstallPrompt = null;
+      window.__sukrifyInstallPrompt = null;
       setDeferred(null);
       setInstalled(true);
     };
     const onDisplayMode = () => sync();
-    window.addEventListener("sokra-installprompt", onPromptAvailable);
+    window.addEventListener("sukrify-installprompt", onPromptAvailable);
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
     window.addEventListener("appinstalled", onInstalled);
     media.addEventListener?.("change", onDisplayMode);
     return () => {
-      window.removeEventListener("sokra-installprompt", onPromptAvailable);
+      window.removeEventListener("sukrify-installprompt", onPromptAvailable);
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       window.removeEventListener("appinstalled", onInstalled);
       media.removeEventListener?.("change", onDisplayMode);
@@ -102,7 +102,7 @@ export function InstallProvider({ children }: { children: React.ReactNode }) {
     if (!deferred) return;
     await deferred.prompt();
     const choice = await deferred.userChoice;
-    window.__sokraInstallPrompt = null;
+    window.__sukrifyInstallPrompt = null;
     setDeferred(null);
     if (choice.outcome === "accepted") setInstalled(true);
   }, [deferred, isIos]);

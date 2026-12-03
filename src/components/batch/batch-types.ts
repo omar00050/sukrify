@@ -5,7 +5,7 @@ import type {
   SpecialValue,
   GlucoseUnit,
 } from "@/types/domain";
-import type { OcrDebug, OcrWarning } from "@/lib/ocr";
+import type { OcrDebug, OcrWarning, ReadingExtraction } from "@/lib/ocr";
 import { fromDisplayGlucose, normalizeReadingValue } from "@/lib/glucose";
 import { parseZonedDateTimeLocal } from "@/lib/timezone";
 
@@ -33,6 +33,9 @@ export interface BatchDraft {
   confidence: number | null;
   warnings: OcrWarning[];
   debug?: OcrDebug;
+  engine?: ReadingExtraction["engine"];
+  meridiemRequired: boolean;
+  meridiem: "AM" | "PM" | null;
   dateAssumedYear: boolean;
   aiStatus: AiStatus;
   aiAssisted: boolean;
@@ -45,7 +48,7 @@ export interface BatchDraft {
   decisionTouched: boolean;
 }
 
-export type DraftIssue = "value" | "date" | "future" | "insulin" | "processing";
+export type DraftIssue = "value" | "date" | "future" | "meridiem" | "insulin" | "processing";
 
 export interface DuplicateInfo {
   kind: "exact" | "possible";
@@ -83,6 +86,7 @@ export function validateDraft(
   if (draft.ocrStatus === "queued" || draft.ocrStatus === "processing") return "processing";
   if (draft.aiStatus === "reading") return "processing";
   if (draftMgValue(draft, unit) == null) return "value";
+  if (draft.meridiemRequired && !draft.meridiem) return "meridiem";
   const measured = parseZonedDateTimeLocal(draft.measuredAt, timeZone);
   if (!measured || Number.isNaN(measured.getTime())) return "date";
   if (measured.getTime() > Date.now() + 5 * 60_000) return "future";
@@ -114,12 +118,14 @@ export function draftToReadingInput(
   unit: GlucoseUnit,
   timeZone: string,
 ): ReadingInput {
+  const measured = parseZonedDateTimeLocal(draft.measuredAt, timeZone);
+  if (!measured || Number.isNaN(measured.getTime())) {
+    throw new Error("Draft date/time is required");
+  }
   return {
     value: draftMgValue(draft, unit) ?? normalizeReadingValue(0, draft.special),
     special: draft.special,
-    measuredAt:
-      parseZonedDateTimeLocal(draft.measuredAt, timeZone)?.toISOString() ??
-      new Date().toISOString(),
+    measuredAt: measured.toISOString(),
     context: draft.context,
     note: draft.note.trim() || null,
     source: draft.source,

@@ -1,4 +1,4 @@
-const CLEAR_AFTER_NAVIGATION_KEY = "sokra.clear-page-caches-after-logout";
+const CLEAR_AFTER_NAVIGATION_KEY = "sukrify.clear-page-caches-after-logout";
 
 export function schedulePageCacheClearAfterNavigation(): void {
   if (typeof window === "undefined") return;
@@ -37,7 +37,7 @@ export async function clearUserPageCaches(): Promise<void> {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter((key) => key.startsWith("sokra-pages-"))
+          .filter((key) => key.startsWith("sukrify-pages-"))
           .map((key) => caches.delete(key)),
       );
     }

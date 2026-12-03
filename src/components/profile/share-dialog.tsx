@@ -101,7 +101,7 @@ export function ShareDialog({
     if (!qr) return;
     const anchor = document.createElement("a");
     anchor.href = qr;
-    anchor.download = `sokra-${patient.displayName
+    anchor.download = `sukrify-${patient.displayName
       .replace(/[^a-zA-Z0-9\u0600-\u06FF-]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .toLowerCase() || "profile"}.png`;
@@ -181,7 +181,7 @@ export function ShareDialog({
               )}
               <div className="mt-3 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-500">
                 <QrCode className="h-3.5 w-3.5" />
-                Sokra
+                Sukrify
               </div>
             </div>
 

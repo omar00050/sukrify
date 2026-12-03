@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const LOCALE_HEADER = "x-sokra-locale";
+const LOCALE_HEADER = "x-sukrify-locale";
 
 export function proxy(request: NextRequest) {
   const lang = request.nextUrl.searchParams.get("lang");
@@ -10,7 +10,7 @@ export function proxy(request: NextRequest) {
   headers.set(LOCALE_HEADER, lang);
 
   const response = NextResponse.next({ request: { headers } });
-  response.cookies.set("sokra_locale", lang, {
+  response.cookies.set("sukrify_locale", lang, {
     path: "/",
     maxAge: 60 * 60 * 24 * 365,
     sameSite: "lax",

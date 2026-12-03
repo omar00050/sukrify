@@ -33,7 +33,7 @@ export function contributorDisplayName(user: {
   const name = user.name?.trim();
   if (name) return name;
   const email = user.email?.trim();
-  return email ? email.split("@")[0]! : "Sokra user";
+  return email ? email.split("@")[0]! : "Sukrify user";
 }
 
 export function publicContributorName(user: { name?: string | null }): string | null {

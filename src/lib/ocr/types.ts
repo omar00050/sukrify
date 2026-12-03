@@ -50,6 +50,7 @@ export interface ReadingExtraction {
 
 export interface ReadingExtractorInput {
   image: Blob;
+  detailImage?: Blob;
   timeZone: string;
   dateFormat?: DateFormat;
   signal?: AbortSignal;

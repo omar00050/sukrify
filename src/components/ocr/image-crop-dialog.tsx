@@ -8,7 +8,7 @@ import {
   cropImageBlob,
   type NormalizedRect,
 } from "@/lib/ocr/canvas";
-import { quadBounds, type Quad } from "@/lib/ocr/geometry";
+import { expandQuad, quadBounds, type Quad } from "@/lib/ocr/geometry";
 import { LcdWorkerClient } from "@/lib/ocr/lcd-detector";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,7 +36,7 @@ export function ImageCropDialog({
   file: File | null;
   index: number;
   total: number;
-  onConfirm: (blob: Blob) => void;
+  onConfirm: (blob: Blob, ocrBlob?: Blob) => void;
   onCancel: () => void;
 }) {
   const t = useTranslations("Batch");
@@ -120,10 +120,10 @@ export function ImageCropDialog({
         try {
           const bitmap = await createImageBitmap(file);
           const warped = await detectorRef.current.warpImage(bitmap, quad, 1000);
-          onConfirm(warped.blob);
+          onConfirm(warped.blob, warped.ocrBlob);
           return;
         } catch {
-          const result = await cropImageBlob(file, quadBounds(quad));
+          const result = await cropImageBlob(file, quadBounds(expandQuad(quad)));
           onConfirm(result.blob);
           return;
         }
@@ -133,10 +133,10 @@ export function ImageCropDialog({
           const bitmap = await createImageBitmap(file);
           detectorRef.current ??= new LcdWorkerClient();
           const warped = await detectorRef.current.warpImage(bitmap, quad, 1000);
-          onConfirm(warped.blob);
+          onConfirm(warped.blob, warped.ocrBlob);
           return;
         } catch {
-          const result = await cropImageBlob(file, quadBounds(quad));
+          const result = await cropImageBlob(file, quadBounds(expandQuad(quad)));
           onConfirm(result.blob);
           return;
         }

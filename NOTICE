@@ -1,4 +1,4 @@
-Sokra — Copyright 2026 DevXor Team (https://www.devxor.team). Developed by Omar Farghaly (https://farghaly.dev).
+Sukrify — Copyright 2026 DevXor Team (https://www.devxor.team). Developed by Omar Farghaly (https://farghaly.dev).
 
 This product includes the following third-party software and assets:
 
@@ -13,7 +13,7 @@ This product includes the following third-party software and assets:
 - Seven-segment decoding design informed conceptually by ssocr (GPL-3.0)
   https://github.com/auerswal/ssocr and jiweibo/SSOCR (GPL-3.0)
   https://github.com/jiweibo/SSOCR. No GPL source code is included or adapted;
-  Sokra's decoder is an independent implementation.
+  Sukrify's decoder is an independent implementation.
 
 - Tesseract `eng` and seven-segment `ssd` traineddata models — Apache License 2.0.
   Sources: https://github.com/tesseract-ocr/tessdata and https://github.com/Shreeshrii/tessdata_ssd
@@ -25,6 +25,10 @@ This product includes the following third-party software and assets:
 
 - Inter — Copyright The Inter Project Authors, SIL Open Font License 1.1.
   https://github.com/rsms/inter
+  License files are retained under public/fonts/.
+
+- Poppins — Copyright The Poppins Project Authors, SIL Open Font License 1.1.
+  https://github.com/itfoundry/Poppins
   License files are retained under public/fonts/.
 
 - GeoLite2 data — created by MaxMind, available from https://www.maxmind.com, licensed under CC BY-SA 4.0.

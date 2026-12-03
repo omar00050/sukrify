@@ -7,7 +7,7 @@ export function ensurePdfFonts(): Promise<void> {
     registered = (async () => {
       const base = typeof window !== "undefined" ? window.location.origin : "";
       Font.register({
-        family: "SokraArabic",
+        family: "SukrifyArabic",
         fonts: [
           {
             src: `${base}/fonts/IBMPlexSansArabic-Regular.ttf`,

@@ -42,7 +42,7 @@ describe("environment validation", () => {
 
   it("rejects literal quotes with the variable name", () => {
     expect(() =>
-      parseEnv({ ...validEnv, NEXT_PUBLIC_APP_URL: '"https://sokra.example.com"' }),
+      parseEnv({ ...validEnv, NEXT_PUBLIC_APP_URL: '"https://sukrify.example.com"' }),
     ).toThrow(/NEXT_PUBLIC_APP_URL contains literal quotes/);
   });
 

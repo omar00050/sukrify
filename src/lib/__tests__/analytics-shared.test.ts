@@ -18,7 +18,7 @@ describe("analytics privacy helpers", () => {
     );
     expect(normalizeTrackedPath("/profile/abc/batch?view=shared")).toBe("/profile");
     expect(normalizeTrackedPath("/about?lang=en")).toBe("/about");
-    expect(normalizeTrackedPath("https://sokra.app/privacy?utm_source=x")).toBe("/privacy");
+    expect(normalizeTrackedPath("https://sukrify.app/privacy?utm_source=x")).toBe("/privacy");
   });
 
   it("skips APIs, admin, assets, and prefetches", () => {
@@ -41,10 +41,10 @@ describe("analytics privacy helpers", () => {
 
   it("stores external referrer domain and path but not internal navigation", () => {
     expect(
-      normalizeReferrer("https://www.google.com/search?q=sokra", "sokra.app"),
+      normalizeReferrer("https://www.google.com/search?q=sukrify", "sukrify.app"),
     ).toBe("www.google.com/search");
-    expect(normalizeReferrer("https://sokra.app/about", "sokra.app")).toBeNull();
-    expect(normalizeReferrer("not a url", "sokra.app")).toBeNull();
+    expect(normalizeReferrer("https://sukrify.app/about", "sukrify.app")).toBeNull();
+    expect(normalizeReferrer("not a url", "sukrify.app")).toBeNull();
   });
 
   it("classifies devices, browsers, and bots", () => {

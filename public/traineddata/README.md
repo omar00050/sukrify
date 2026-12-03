@@ -9,6 +9,6 @@
   The integer model is smaller (1.4 MB), loads reliably on phones, and keeps
   the same seven-segment training.
 
-Sokra uses `ssd` for the large meter value and clock digits, and `eng` with a
+Sukrify uses `ssd` for the large meter value and clock digits, and `eng` with a
 digits-only whitelist as a fallback. All OCR runs in the browser; images are
 never uploaded to the server.

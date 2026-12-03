@@ -38,7 +38,7 @@ export interface FreeChainOptions {
   dateFormat: "MD" | "DM";
   appUrl?: string;
   openRouterKey: string;
-  geminiKey: string;
+  geminiKeys: string[];
   device?: FreeDeviceHint;
 }
 
@@ -50,7 +50,7 @@ export async function runFreeChain({
   dateFormat,
   appUrl,
   openRouterKey,
-  geminiKey,
+  geminiKeys,
   device,
 }: FreeChainOptions): Promise<{
   reading: AiReading | null;
@@ -70,7 +70,7 @@ export async function runFreeChain({
 
   const result = await collectFreeReading({
     openRouterKey,
-    geminiKey,
+    geminiKeys,
     imageDataUrl,
     dateFormat,
     appUrl,

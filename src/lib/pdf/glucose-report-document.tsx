@@ -112,7 +112,7 @@ export function GlucoseReportDocument({
 
   const styles = StyleSheet.create({
     page: {
-      fontFamily: "SokraArabic",
+      fontFamily: "SukrifyArabic",
       fontSize: 9,
       color: "#14231F",
       paddingTop: 30,
@@ -135,7 +135,7 @@ export function GlucoseReportDocument({
       borderBottomColor: "#E4EBE8",
     },
     brand: { flexDirection: rowDir, alignItems: "center" },
-    logo: { width: 28, height: 28, borderRadius: 7, marginHorizontal: 8 },
+    logo: { width: 96, height: 37, marginBottom: 2 },
     brandName: { fontSize: 14, fontWeight: 700, letterSpacing: -0.3 },
     brandTag: { fontSize: 7, color: "#65756F", marginTop: 1 },
     meta: { fontSize: 7.5, color: "#65756F" },
@@ -271,11 +271,19 @@ export function GlucoseReportDocument({
     return (
       <View style={styles.header}>
         <View style={styles.brand}>
-          {logoImage ? <Image src={logoImage} style={styles.logo} /> : null}
-          <View>
-            <Text style={[styles.text, styles.brandName]}>Sokra</Text>
-            <Text style={[styles.text, styles.brandTag]}>{labels.title}</Text>
-          </View>
+          {logoImage ? (
+            <View>
+              <Image src={logoImage} style={styles.logo} />
+              <Text style={[styles.text, styles.brandTag]}>{labels.title}</Text>
+            </View>
+          ) : (
+            <View>
+              <Text style={[styles.text, styles.brandName]}>
+                {locale === "ar" ? "سُكريفاي" : "Sukrify"}
+              </Text>
+              <Text style={[styles.text, styles.brandTag]}>{labels.title}</Text>
+            </View>
+          )}
         </View>
         <Text style={[styles.text, styles.meta]}>
           {labels.generated}
@@ -301,7 +309,7 @@ export function GlucoseReportDocument({
   }
 
   return (
-    <Document title={labels.title} author="Sokra" language={locale}>
+    <Document title={labels.title} author="Sukrify" language={locale}>
       <Page size="A4" style={styles.page}>
         <Header />
         <View style={styles.titleBlock}>

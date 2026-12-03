@@ -28,7 +28,7 @@ export function UserMenu() {
     return null;
   }
 
-  const label = session.user.name?.trim() || session.user.email || "Sokra";
+  const label = session.user.name?.trim() || session.user.email || "Sukrify";
   const initial = label.slice(0, 1).toUpperCase();
 
   return (

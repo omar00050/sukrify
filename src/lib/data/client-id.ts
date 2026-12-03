@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 
-const KEY = "sokra.client.id";
+const KEY = "sukrify.client.id";
 
 let cached: string | null = null;
 

@@ -33,6 +33,7 @@ import { evaluateAiDateCheck } from "@/lib/ocr/ai-date-check";
 import { parseZonedDateTimeLocal } from "@/lib/timezone";
 import {
   draftCandidate,
+  draftMgValue,
   draftToReadingInput,
   effectiveDecision,
   validateDraft,
@@ -60,6 +61,7 @@ type BatchMode = "camera" | "upload" | "manual";
 interface PhotoJob {
   id: string;
   blob: Blob;
+  ocrBlob?: Blob;
   device?: AiDeviceHint;
 }
 
@@ -67,10 +69,19 @@ function extractionNeedsAi(extraction: ReadingExtraction): boolean {
   const hasValue = extraction.value != null || Boolean(extraction.special);
   return (
     !hasValue ||
-    extraction.confidence < 55 ||
+    extraction.fields.value.confidence < 55 ||
     extraction.warnings.includes("date_missing") ||
-    extraction.warnings.includes("time_missing")
+    extraction.fields.date.confidence < 55 ||
+    extraction.warnings.includes("time_missing") ||
+    extraction.fields.time.confidence < 55 ||
+    extraction.warnings.includes("time_without_meridiem")
   );
+}
+
+function isAmbiguousMeridiem(measuredAt: string | null, warnings: OcrWarning[]): boolean {
+  if (!measuredAt || !warnings.includes("time_without_meridiem")) return false;
+  const hour = Number(measuredAt.slice(11, 13));
+  return Number.isInteger(hour) && hour >= 1 && hour <= 12;
 }
 
 export function BatchWorkspace({
@@ -104,6 +115,7 @@ export function BatchWorkspace({
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
   const blobsRef = useRef(new Map<string, Blob>());
+  const ocrBlobsRef = useRef(new Map<string, Blob>());
   const imageUrlsRef = useRef(new Set<string>());
   const aiQueueRef = useRef<PhotoJob[]>([]);
   const aiRunningRef = useRef(0);
@@ -124,6 +136,7 @@ export function BatchWorkspace({
       for (const url of imageUrlsRef.current) URL.revokeObjectURL(url);
       imageUrlsRef.current.clear();
       blobsRef.current.clear();
+      ocrBlobsRef.current.clear();
     };
   }, []);
 
@@ -147,13 +160,40 @@ export function BatchWorkspace({
           return { ...draft, aiStatus };
         }
         const reading = response.reading;
-        const valueApplied =
-          !draft.editedValue && (Boolean(reading.special) || reading.value != null);
+        const aiHasValue = Boolean(reading.special) || reading.value != null;
+        const deviceHasValue = Boolean(draft.special) || draft.value !== "";
+        const deviceValueConfident =
+          deviceHasValue &&
+          draft.confidence != null &&
+          draft.confidence >= 55 &&
+          !draft.warnings.includes("value_missing") &&
+          !draft.warnings.includes("low_confidence");
+        const aiMg = reading.special ? null : reading.value;
+        const deviceMg = draft.special ? null : draftMgValue(draft, unit);
+        const valuesAgree =
+          aiHasValue &&
+          (reading.special
+            ? reading.special === draft.special
+            : aiMg != null && deviceMg != null && aiMg === deviceMg);
+        let applyAiValue = aiHasValue;
+        let aiCheck = response.agreement === "check";
+        if (!draft.editedValue && deviceValueConfident && aiHasValue) {
+          if (valuesAgree) {
+            applyAiValue = false;
+          } else if (response.agreement === "high") {
+            applyAiValue = true;
+            aiCheck = true;
+          } else {
+            applyAiValue = false;
+            aiCheck = true;
+          }
+        }
+        const valueApplied = applyAiValue && !draft.editedValue;
         const patch: Partial<BatchDraft> = {
           aiStatus: "idle",
           aiAssisted: true,
           expanded: true,
-          aiCheck: response.agreement === "check" && valueApplied,
+          aiCheck: aiCheck && !draft.editedValue,
           dateCheck: false,
         };
         const warnings = new Set<OcrWarning>(draft.warnings);
@@ -170,7 +210,11 @@ export function BatchWorkspace({
             patch.confidence = Math.round(reading.confidence * 100);
           }
         }
-        if (reading.value != null || reading.special) warnings.delete("value_missing");
+        if (valueApplied || deviceHasValue) warnings.delete("value_missing");
+        let dateApplied = false;
+        let timeApplied = false;
+        let meridiemRequired = draft.meridiemRequired;
+        let meridiem = draft.meridiem;
         if (!draft.editedDate) {
           const timeMatch = draft.measuredAt.match(/T(\d{1,2}):(\d{2})/);
           const fallbackTime = timeMatch
@@ -178,8 +222,22 @@ export function BatchWorkspace({
             : null;
           const measured = buildAiMeasuredAt(reading, timeZone, fallbackTime);
           if (measured) {
-            patch.measuredAt = toDateTimeLocalValue(measured.measuredAt, timeZone);
+            const localValue = toDateTimeLocalValue(measured.measuredAt, timeZone);
+            patch.measuredAt = localValue;
             patch.dateAssumedYear = measured.assumedYear;
+            dateApplied = Boolean(reading.date);
+            timeApplied = Boolean(reading.time) || Boolean(fallbackTime);
+            const hour = Number(localValue.slice(11, 13));
+            const ambiguous = !reading.ampm && hour >= 1 && hour <= 12;
+            if (timeApplied && ambiguous) {
+              meridiemRequired = true;
+              meridiem = null;
+            } else if (reading.ampm) {
+              meridiemRequired = false;
+              meridiem = reading.ampm;
+            }
+            patch.meridiemRequired = meridiemRequired;
+            patch.meridiem = meridiem;
             const otherDates = current
               .filter((other) => other.id !== id && other.ocrStatus === "ready")
               .map((other) => parseZonedDateTimeLocal(other.measuredAt, timeZone))
@@ -192,11 +250,10 @@ export function BatchWorkspace({
             }).check;
           }
         }
-        if (reading.date) warnings.delete("date_missing");
-        if (reading.time) {
-          warnings.delete("time_missing");
-          warnings.delete("time_without_meridiem");
-        }
+        if (dateApplied) warnings.delete("date_missing");
+        if (timeApplied) warnings.delete("time_missing");
+        if (meridiemRequired) warnings.add("time_without_meridiem");
+        else if (timeApplied) warnings.delete("time_without_meridiem");
         patch.warnings = [...warnings];
         return { ...draft, ...patch };
       }),
@@ -340,7 +397,8 @@ export function BatchWorkspace({
         updateDraft(job.id, { ocrStatus: "processing" });
         try {
           const extraction = await getReadingExtractor().extract({
-            image: job.blob,
+            image: job.ocrBlob ?? job.blob,
+            detailImage: job.blob,
             timeZone,
             dateFormat: patient.dateFormat,
           });
@@ -353,6 +411,7 @@ export function BatchWorkspace({
             confidence: extraction.confidence,
             warnings: extraction.warnings,
             debug: extraction.debug,
+            engine: extraction.engine,
             dateAssumedYear: extraction.dateAssumedYear,
             value:
               extraction.value != null && !extraction.special
@@ -361,12 +420,17 @@ export function BatchWorkspace({
             special: extraction.special,
             aiStatus: needsAi && online ? "reading" : "idle",
             expanded:
+              needsAi ||
               extraction.warnings.includes("low_confidence") ||
               Boolean(extraction.special) ||
-              !extraction.value,
+              !extraction.value ||
+              !extraction.measuredAt,
           };
           if (extraction.measuredAt) {
-            patch.measuredAt = toDateTimeLocalValue(extraction.measuredAt, timeZone);
+            const localValue = toDateTimeLocalValue(extraction.measuredAt, timeZone);
+            patch.measuredAt = localValue;
+            patch.meridiemRequired = isAmbiguousMeridiem(localValue, extraction.warnings);
+            patch.meridiem = null;
           }
           updateDraft(job.id, patch);
           if (needsAi && online) {
@@ -401,24 +465,27 @@ export function BatchWorkspace({
     }
   }
 
-  function addPhoto(blob: Blob, source: "camera" | "upload") {
+  function addPhoto(blob: Blob, source: "camera" | "upload", ocrBlob: Blob = blob) {
     const id = nanoid(12);
     const imageUrl = URL.createObjectURL(blob);
     imageUrlsRef.current.add(imageUrl);
     blobsRef.current.set(id, blob);
+    ocrBlobsRef.current.set(id, ocrBlob);
     const draft: BatchDraft = {
       id,
       source,
       imageUrl,
       value: "",
       special: null,
-      measuredAt: toDateTimeLocalValue(new Date(), timeZone),
+      measuredAt: "",
       context: null,
       note: "",
       doses: [],
       ocrStatus: "queued",
       confidence: null,
       warnings: [],
+      meridiemRequired: false,
+      meridiem: null,
       dateAssumedYear: false,
       aiStatus: "idle",
       aiAssisted: false,
@@ -431,7 +498,7 @@ export function BatchWorkspace({
       decisionTouched: false,
     };
     setDrafts((current) => [...current, draft]);
-    queueRef.current.push({ id, blob });
+    queueRef.current.push({ id, blob, ocrBlob });
     void processQueue();
   }
 
@@ -449,6 +516,8 @@ export function BatchWorkspace({
       ocrStatus: "ready",
       confidence: null,
       warnings: [],
+      meridiemRequired: false,
+      meridiem: null,
       dateAssumedYear: false,
       aiStatus: "idle",
       aiAssisted: false,
@@ -471,6 +540,7 @@ export function BatchWorkspace({
       imageUrlsRef.current.delete(draft.imageUrl);
     }
     blobsRef.current.delete(id);
+    ocrBlobsRef.current.delete(id);
     queueRef.current = queueRef.current.filter((job) => job.id !== id);
     aiQueueRef.current = aiQueueRef.current.filter((job) => job.id !== id);
     paidQueueRef.current = paidQueueRef.current.filter((queued) => queued !== id);
@@ -486,13 +556,20 @@ export function BatchWorkspace({
       confidence: null,
       warnings: [],
       debug: undefined,
+      engine: undefined,
       dateAssumedYear: false,
+      meridiemRequired: false,
+      meridiem: null,
       aiStatus: "idle",
       aiAssisted: false,
       aiCheck: false,
       dateCheck: false,
     });
-    queueRef.current.push({ id, blob });
+    queueRef.current.push({
+      id,
+      blob,
+      ocrBlob: ocrBlobsRef.current.get(id),
+    });
     void processQueue();
   }
 
@@ -509,8 +586,8 @@ export function BatchWorkspace({
     setCropIndex(0);
   }
 
-  function confirmCrop(blob: Blob) {
-    addPhoto(blob, "upload");
+  function confirmCrop(blob: Blob, ocrBlob?: Blob) {
+    addPhoto(blob, "upload", ocrBlob);
     if (cropIndex + 1 < cropQueue.length) {
       setCropIndex((current) => current + 1);
     } else {
@@ -604,6 +681,7 @@ export function BatchWorkspace({
       setMode("manual");
       queueRef.current = [];
       blobsRef.current.clear();
+      ocrBlobsRef.current.clear();
       for (const url of imageUrlsRef.current) URL.revokeObjectURL(url);
       imageUrlsRef.current.clear();
       toast.success(t("batchSaved"));
@@ -693,7 +771,7 @@ export function BatchWorkspace({
             <div className="p-3">
               {mode === "camera" ? (
                 <MeterCamera
-                  onCapture={(blob) => addPhoto(blob, "camera")}
+                  onCapture={(blob, ocrBlob) => addPhoto(blob, "camera", ocrBlob)}
                   capturedCount={capturedCount}
                   dateFormat={patient.dateFormat}
                 />

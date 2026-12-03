@@ -1,4 +1,4 @@
-export const INSTALL_DISMISS_KEY = "sokra.install.banner.dismissed";
+export const INSTALL_DISMISS_KEY = "sukrify.install.banner.dismissed";
 
 export function isIosDevice(
   userAgent: string,

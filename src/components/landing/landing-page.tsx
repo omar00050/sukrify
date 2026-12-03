@@ -8,6 +8,7 @@ import {
   Camera,
   Check,
   Cloud,
+  Compass,
   Images,
   LineChart,
   LockKeyhole,
@@ -27,6 +28,7 @@ export function LandingPage() {
   const t = useTranslations("Landing");
   const common = useTranslations("Common");
   const charts = useTranslations("Charts");
+  const nav = useTranslations("Nav");
   const reduceMotion = useReducedMotion();
 
   const features = [
@@ -192,7 +194,7 @@ export function LandingPage() {
         </div>
       </section>
 
-      <section className="container py-16 sm:py-20">
+      <section id="features" className="container scroll-mt-24 py-16 sm:py-20">
         <Reveal className="mx-auto max-w-2xl text-center">
           <h2 className="text-balance text-2xl font-bold tracking-[-0.03em] sm:text-3xl">
             {t("featuresTitle")}
@@ -369,8 +371,9 @@ export function LandingPage() {
                   {t("contentDesc")}
                 </p>
               </div>
-              <div className="mt-4 grid gap-2 sm:mt-0 sm:grid-cols-3">
+              <div className="mt-4 grid gap-2 sm:mt-0 sm:grid-cols-2 lg:grid-cols-4">
                 {[
+                  { href: "/guide", label: nav("guide"), icon: Compass },
                   { href: "/about", label: t("aboutLink"), icon: BookOpen },
                   { href: "/terms", label: t("termsLink"), icon: Scale },
                   { href: "/privacy", label: t("privacyLink"), icon: ShieldCheck },

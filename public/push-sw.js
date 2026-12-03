@@ -6,12 +6,12 @@ self.addEventListener("push", (event) => {
   } catch {
     payload = {};
   }
-  const title = typeof payload.title === "string" && payload.title ? payload.title : "Sokra";
+  const title = typeof payload.title === "string" && payload.title ? payload.title : "Sukrify";
   const body = typeof payload.body === "string" ? payload.body : "";
   const options = {
     body,
     icon: "/icons/icon-192.png",
-    badge: "/favicon-32.png",
+    badge: "/icons/badge-72.png",
     lang: payload.lang === "en" ? "en" : "ar",
     tag: typeof payload.tag === "string" ? payload.tag : undefined,
     data: {

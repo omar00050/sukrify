@@ -14,7 +14,7 @@ patch('src/components/profile/pdf-export-button.tsx', [
     ("          locale,\n          targetLabel,\n          noDataLabel: tCharts(\"noData\"),", "          locale,\n          timeZone,\n          targetLabel,\n          noDataLabel: tCharts(\"noData\"),"),
     ("          locale={locale}\n          displayName={displayName}", "          locale={locale}\n          timeZone={timeZone}\n          displayName={displayName}"),
     ("            sources: tStats(\"rangeSources\"),\n            statusLabels,", "            sources: tStats(\"rangeSources\"),\n            timezone: t(\"timezone\"),\n            statusLabels,"),
-    ("      anchor.download = `sokra-${safeName}-${formatDate(range.from, \"en\", {\n        year: \"numeric\",\n        month: \"2-digit\",\n        day: \"2-digit\",\n      }).replace(/\//g, \"-\")}.pdf`;", "      anchor.download = `sokra-${safeName}-${formatDate(range.from, \"en\", timeZone, {\n        year: \"numeric\",\n        month: \"2-digit\",\n        day: \"2-digit\",\n      }).replace(/\//g, \"-\")}.pdf`;"),
+    ("      anchor.download = `sukrify-${safeName}-${formatDate(range.from, \"en\", {\n        year: \"numeric\",\n        month: \"2-digit\",\n        day: \"2-digit\",\n      }).replace(/\//g, \"-\")}.pdf`;", "      anchor.download = `sukrify-${safeName}-${formatDate(range.from, \"en\", timeZone, {\n        year: \"numeric\",\n        month: \"2-digit\",\n        day: \"2-digit\",\n      }).replace(/\//g, \"-\")}.pdf`;"),
 ])
 
 patch('src/lib/pdf/glucose-report-document.tsx', [

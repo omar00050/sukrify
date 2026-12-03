@@ -41,6 +41,7 @@ export type AiFailureReason =
 export interface AiAttempt {
   provider: "openrouter" | "gemini" | "opencode";
   model: string;
+  keyIndex?: number;
   latencyMs: number;
   success: boolean;
   reason?: AiFailureReason;

@@ -103,13 +103,29 @@ async function main() {
     }
   }
 
-  globalThis.__sokraEmitPatientEvent = async (patientId, event) => {
+  globalThis.__sukrifyEmitPatientEvent = async (patientId, event) => {
     broadcast(patientId, event);
   };
 
   const httpServer = createServer(async (request: IncomingMessage, response: ServerResponse) => {
+    const forwardedHost = request.headers["x-forwarded-host"];
+    const candidateHosts = [
+      forwardedHost,
+      request.headers.host,
+    ]
+      .flatMap((value) => (Array.isArray(value) ? value : [value]))
+      .filter((value): value is string => Boolean(value))
+      .flatMap((value) => value.split(","))
+      .map((value) => value.trim().split(":")[0]!.toLowerCase());
+    if (candidateHosts.includes("sokra.farghaly.dev")) {
+      const target = new URL(request.url ?? "/", env.NEXT_PUBLIC_APP_URL);
+      response.writeHead(301, { Location: target.toString() });
+      response.end();
+      return;
+    }
+
     if (request.url === "/__internal/broadcast" && request.method === "POST") {
-      const providedSecret = request.headers["x-sokra-internal"];
+      const providedSecret = request.headers["x-sukrify-internal"];
       if (!isLoopback(request) || providedSecret !== process.env.SOKRA_INTERNAL_SECRET) {
         response.writeHead(403).end();
         return;
@@ -148,7 +164,7 @@ async function main() {
     },
   });
 
-  globalThis.__sokraSocketServer = io;
+  globalThis.__sukrifySocketServer = io;
 
   io.use(async (socket, next) => {
     const token =
@@ -225,7 +241,7 @@ async function main() {
   });
 
   httpServer.listen(port, hostname, () => {
-    console.log(`Sokra is listening on http://${hostname}:${port} (${dev ? "development" : "production"})`);
+    console.log(`Sukrify is listening on http://${hostname}:${port} (${dev ? "development" : "production"})`);
   });
 
   void pruneOldVisits();

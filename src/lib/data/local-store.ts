@@ -1,8 +1,8 @@
 import type { LocalStoreSnapshot } from "@/types/domain";
 import { DEFAULT_TIMEZONE } from "@/lib/timezone";
 
-export const LOCAL_STORAGE_KEY = "sokra.local.v1";
-export const LOCAL_CHANGE_EVENT = "sokra-local-change";
+export const LOCAL_STORAGE_KEY = "sukrify.local.v1";
+export const LOCAL_CHANGE_EVENT = "sukrify-local-change";
 
 function emptySnapshot(): LocalStoreSnapshot {
   return { version: 1, patients: [] };
@@ -33,7 +33,7 @@ export function getLocalSnapshot(): LocalStoreSnapshot {
       })),
     };
   } catch (error) {
-    console.error("[sokra] Unable to parse local data", error);
+    console.error("[sukrify] Unable to parse local data", error);
     throw new Error("local_data_corrupt");
   }
 }

@@ -12,10 +12,14 @@ const ENV_KEYS = [
   "VAPID_PRIVATE_KEY",
   "VAPID_SUBJECT",
   "OPENROUTER_API_KEY",
+  "OPENROUTER_BENCHMARK_API_KEY",
   "OPENCODE_GO_API_KEY",
   "GEMINI_API_KEY",
+  "GEMINI_API_KEY_1",
+  "GEMINI_API_KEY_2",
   "OCR_OPENCODE_DAILY_LIMIT",
   "OCR_OPENCODE_PER_IMAGE_LIMIT",
+  "GOOGLE_SITE_VERIFICATION",
 ] as const;
 
 function optionalInt(defaultValue: number, min: number, max: number) {
@@ -91,10 +95,14 @@ export const envSchema = z.object({
   VAPID_PRIVATE_KEY: z.string().trim().default(""),
   VAPID_SUBJECT: z.string().trim().default(""),
   OPENROUTER_API_KEY: z.string().trim().default(""),
+  OPENROUTER_BENCHMARK_API_KEY: z.string().trim().default(""),
   OPENCODE_GO_API_KEY: z.string().trim().default(""),
   GEMINI_API_KEY: z.string().trim().default(""),
+  GEMINI_API_KEY_1: z.string().trim().default(""),
+  GEMINI_API_KEY_2: z.string().trim().default(""),
   OCR_OPENCODE_DAILY_LIMIT: optionalInt(20, 1, 1000),
   OCR_OPENCODE_PER_IMAGE_LIMIT: optionalInt(3, 1, 100),
+  GOOGLE_SITE_VERIFICATION: z.string().trim().default(""),
 }).superRefine((env, context) => {
   const keysConfigured = Boolean(env.VAPID_PUBLIC_KEY || env.VAPID_PRIVATE_KEY);
   if (keysConfigured && !(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY)) {

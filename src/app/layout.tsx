@@ -6,33 +6,32 @@ import { SiteFooter } from "@/components/layout/site-footer";
 import { localeDirection, type AppLocale } from "@/lib/dates";
 import { seoFor } from "@/content/seo";
 import {
-  absoluteUrl,
+  buildPageMetadata,
   getSiteUrl,
-  ogImageUrl,
-  SITE_NAME,
+  siteName,
   structuredData,
 } from "@/lib/seo";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = (await getLocale()) as AppLocale;
-  const home = seoFor("home", locale);
-  const baseUrl = getSiteUrl();
+  const name = siteName(locale);
+  const home = buildPageMetadata({ page: "home", locale });
+  const verification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
 
   return {
-    metadataBase: new URL(`${baseUrl}/`),
+    ...home,
+    metadataBase: new URL(`${getSiteUrl()}/`),
     title: {
-      default: SITE_NAME,
-      template: "%s | Sokra",
+      default: name,
+      template: `%s | ${name}`,
     },
-    description: home.description,
-    keywords: home.keywords,
-    applicationName: SITE_NAME,
+    applicationName: name,
     category: "health",
     creator: "DevXor Team",
     appleWebApp: {
       capable: true,
-      title: SITE_NAME,
+      title: name,
       statusBarStyle: "default",
     },
     manifest: "/manifest.webmanifest",
@@ -44,31 +43,7 @@ export async function generateMetadata(): Promise<Metadata> {
       ],
       apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
     },
-    openGraph: {
-      title: home.title,
-      description: home.description,
-      siteName: SITE_NAME,
-      locale: locale === "ar" ? "ar_EG" : "en_US",
-      type: "website",
-      images: [
-        {
-          url: ogImageUrl("home", locale),
-          width: 1200,
-          height: 630,
-          alt: `${home.title} | ${SITE_NAME}`,
-        },
-      ],
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: `${home.title} | ${SITE_NAME}`,
-      description: home.description,
-      images: [ogImageUrl("home", locale)],
-    },
-    robots: {
-      index: true,
-      follow: true,
-    },
+    ...(verification ? { verification: { google: verification } } : {}),
   };
 }
 
@@ -78,8 +53,8 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   colorScheme: "light dark",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f7fbfa" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a1714" },
+    { media: "(prefers-color-scheme: light)", color: "#F7FAFF" },
+    { media: "(prefers-color-scheme: dark)", color: "#050B1C" },
   ],
 };
 
