@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { ImageOff, ScanLine } from "lucide-react";
+import { ImageOff, Pause, ScanLine } from "lucide-react";
 import { toast } from "sonner";
 import {
   cropImageBlob,
@@ -10,6 +10,10 @@ import {
 } from "@/lib/ocr/canvas";
 import { expandQuad, quadBounds, type Quad } from "@/lib/ocr/geometry";
 import { LcdWorkerClient } from "@/lib/ocr/lcd-detector";
+import {
+  loadAutoDetectPreference,
+  saveAutoDetectPreference,
+} from "@/lib/ocr/auto-detect-preference";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -45,6 +49,8 @@ export function ImageCropDialog({
   const [crop, setCrop] = useState<NormalizedRect>(DEFAULT_CROP);
   const [quad, setQuad] = useState<Quad | null>(null);
   const [manual, setManual] = useState(false);
+  const [autoDetectEnabled, setAutoDetectEnabled] = useState(true);
+  const [paused, setPaused] = useState(false);
   const [detection, setDetection] = useState<DetectionState>("idle");
   const [processing, setProcessing] = useState(false);
   const [imageError, setImageError] = useState(false);
@@ -66,10 +72,15 @@ export function ImageCropDialog({
     }
     const objectUrl = URL.createObjectURL(file);
     objectUrlRef.current = objectUrl;
+    // The dialog component stays mounted between openings, so read the shared
+    // preference each time a photo is selected.
+    setAutoDetectEnabled(loadAutoDetectPreference(true));
     setUrl(objectUrl);
     setCrop(DEFAULT_CROP);
     setQuad(null);
     setManual(false);
+    setPaused(false);
+    setDetection("idle");
     setProcessing(false);
     setImageError(false);
     return () => {
@@ -121,14 +132,46 @@ export function ImageCropDialog({
   }
 
   useEffect(() => {
-    if (!file || imageError) return;
+    if (!file || imageError || !autoDetectEnabled || paused) return;
     void autoDetect();
     return () => {
       runIdRef.current += 1;
     };
-    // Detection runs once per selected image; the manual retry button calls autoDetect directly.
+    // Detection runs when enabled and not paused; the toggle and Resume drive the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file, imageError]);
+  }, [file, imageError, autoDetectEnabled, paused]);
+
+  function toggleAutoDetect() {
+    const next = !autoDetectEnabled;
+    setAutoDetectEnabled(next);
+    saveAutoDetectPreference(next);
+    setPaused(false);
+    if (!next) {
+      runIdRef.current += 1;
+      setDetection("idle");
+    }
+  }
+
+  const statusLabel = !autoDetectEnabled
+    ? t("autoDetectOff")
+    : paused
+      ? t("autoDetectPaused")
+      : detection === "detecting"
+        ? t("preparingReader")
+        : detection === "detected"
+          ? t("screenDetected")
+          : detection === "failed"
+            ? t("screenNotDetected")
+            : t("autoDetect");
+  const statusTone = !autoDetectEnabled
+    ? "border-border/70 bg-muted/40 text-muted-foreground"
+    : paused
+      ? "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200"
+      : detection === "detected"
+        ? "border-status-inRange/25 bg-status-inRangeSoft/60 text-status-inRange"
+        : detection === "failed"
+          ? "border-status-high/25 bg-status-highSoft/60 text-status-high"
+          : "border-border/70 bg-muted/40 text-muted-foreground";
 
   async function confirm(useFullImage = false) {
     if (!file) return;
@@ -198,40 +241,46 @@ export function ImageCropDialog({
           </div>
         ) : url ? (
           <>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium ${
-                  detection === "detected"
-                    ? "border-status-inRange/25 bg-status-inRangeSoft/60 text-status-inRange"
-                    : detection === "failed"
-                      ? "border-status-high/25 bg-status-highSoft/60 text-status-high"
-                      : "border-border/70 bg-muted/40 text-muted-foreground"
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium ${statusTone}`}
               >
-                {detection === "detecting" ? (
+                {detection === "detecting" && autoDetectEnabled && !paused ? (
                   <Spinner />
+                ) : paused ? (
+                  <Pause className="h-3 w-3" />
                 ) : (
                   <ScanLine className="h-3 w-3" />
                 )}
-                {detection === "detecting"
-                  ? t("preparingReader")
-                  : detection === "detected"
-                    ? t("screenDetected")
-                    : detection === "failed"
-                      ? t("screenNotDetected")
-                      : t("autoDetect")}
+                {statusLabel}
               </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void autoDetect()}
-                disabled={detection === "detecting" || processing}
-                className="h-8 text-[10px]"
-              >
-                <ScanLine className="h-3.5 w-3.5" />
-                {t("autoDetect")}
-              </Button>
+              <div className="flex items-center gap-1.5">
+                {autoDetectEnabled && paused ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPaused(false)}
+                    className="h-8 gap-1 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-900 dark:text-amber-200"
+                  >
+                    <Pause className="h-3.5 w-3.5" />
+                    {t("autoDetectPaused")}
+                    <span className="underline">{t("autoDetectResume")}</span>
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  variant={autoDetectEnabled ? "default" : "outline"}
+                  size="sm"
+                  onClick={toggleAutoDetect}
+                  disabled={processing}
+                  aria-pressed={autoDetectEnabled}
+                  className="h-8 text-[10px]"
+                >
+                  <ScanLine className={`h-3.5 w-3.5 ${autoDetectEnabled ? "" : "opacity-50"}`} />
+                  {autoDetectEnabled ? t("autoDetectOn") : t("autoDetectOff")}
+                </Button>
+              </div>
             </div>
             <div className="mx-auto w-fit max-w-full overflow-hidden rounded-xl bg-black">
               <div className="relative w-fit max-w-full">
@@ -250,6 +299,7 @@ export function ImageCropDialog({
                   onChange={(next) => {
                     setCrop(next);
                     setManual(true);
+                    if (autoDetectEnabled) setPaused(true);
                   }}
                   quad={quad}
                   onQuadChange={
@@ -257,6 +307,7 @@ export function ImageCropDialog({
                       ? (next) => {
                           setQuad(next);
                           setManual(true);
+                          if (autoDetectEnabled) setPaused(true);
                         }
                       : undefined
                   }

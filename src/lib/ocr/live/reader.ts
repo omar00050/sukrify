@@ -6,6 +6,7 @@ import {
   type QualityGateResult,
 } from "@/lib/ocr/live/quality";
 import { voteField, voteMeridiem, type VoteFrame } from "@/lib/ocr/live/voting";
+import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
 import type { SevenSegmentResult } from "@/lib/ocr/seven-segment/decoder";
 
 export type LivePhase = "value" | "datetime" | "done";
@@ -138,14 +139,20 @@ export class LiveReader {
     now,
     kind,
     fused = false,
+    classifier,
   }: {
     result: SevenSegmentResult;
     sharpness: number;
     now: number;
     kind: "full" | "top-row";
     fused?: boolean;
+    classifier?: DigitModelStatus;
   }) {
-    const weight = frameWeight(sharpness, result.confidence, fused);
+    const baseWeight = frameWeight(sharpness, result.confidence, fused);
+    // The classifier never changes the voted digits; agreement only strengthens
+    // this frame's vote and disagreement weakens it.
+    const weight =
+      classifier === "agree" ? baseWeight * 1.5 : classifier === "disagree" ? baseWeight * 0.75 : baseWeight;
     if (kind === "full") {
       if (this.phase === "done") return;
       this.recordFull(result.digitLayout, weight, now);

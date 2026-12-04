@@ -1,5 +1,6 @@
 import { inferMeterDate, parseMeterDate } from "@/lib/ocr/meter-parser";
 import type { AiDateParts, AiTimeParts, AiTraceEntry } from "@/lib/ocr/ai/types";
+import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
 
 export interface AiReadingPayload {
   value: number | null;
@@ -81,12 +82,14 @@ export async function requestAiReading({
   blob,
   mode,
   device,
+  classifier,
   signal,
 }: {
   patientId: string;
   blob: Blob;
   mode: "free" | "paid";
   device?: AiDeviceHint;
+  classifier?: DigitModelStatus;
   signal?: AbortSignal;
 }): Promise<AiResponse> {
   let image: string;
@@ -96,10 +99,10 @@ export async function requestAiReading({
     return { reading: null, paidAvailable: false, paidStatus: "disabled", error: "image" };
   }
   try {
-    const response = await postJson(
-      device ? { mode, patientId, image, device } : { mode, patientId, image },
-      signal,
-    );
+    const body: Record<string, unknown> = { mode, patientId, image };
+    if (device) body.device = device;
+    if (classifier) body.classifier = classifier;
+    const response = await postJson(body, signal);
     if (!response.ok) {
       const payload = (await response.json().catch(() => null)) as { error?: string } | null;
       return {

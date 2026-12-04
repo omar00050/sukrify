@@ -19,6 +19,7 @@ import {
   schedulePageCacheClearAfterNavigation,
 } from "@/lib/client-cache";
 import { NotificationSettings } from "@/components/notifications/notification-settings";
+import { OcrSharingSettings } from "@/components/account/ocr-sharing-settings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -172,6 +173,8 @@ export function AccountSettingsPanel({
         </section>
 
         <NotificationSettings />
+
+        <OcrSharingSettings />
 
         <section className="rounded-2xl border border-border/70 bg-card p-5 shadow-sm">
           <div className="flex items-start gap-3">

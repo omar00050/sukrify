@@ -19,6 +19,7 @@ const ENV_KEYS = [
   "GEMINI_API_KEY_2",
   "OCR_OPENCODE_DAILY_LIMIT",
   "OCR_OPENCODE_PER_IMAGE_LIMIT",
+  "OCR_SAMPLES_DB_PATH",
   "GOOGLE_SITE_VERIFICATION",
 ] as const;
 
@@ -102,6 +103,7 @@ export const envSchema = z.object({
   GEMINI_API_KEY_2: z.string().trim().default(""),
   OCR_OPENCODE_DAILY_LIMIT: optionalInt(20, 1, 1000),
   OCR_OPENCODE_PER_IMAGE_LIMIT: optionalInt(3, 1, 100),
+  OCR_SAMPLES_DB_PATH: z.string().trim().default(""),
   GOOGLE_SITE_VERIFICATION: z.string().trim().default(""),
 }).superRefine((env, context) => {
   const keysConfigured = Boolean(env.VAPID_PUBLIC_KEY || env.VAPID_PRIVATE_KEY);

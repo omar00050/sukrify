@@ -1,4 +1,5 @@
 import type { DateFormat, SpecialValue } from "@/types/domain";
+import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
 
 export type OcrWarning =
   | "value_missing"
@@ -45,6 +46,7 @@ export interface ReadingExtraction {
   };
   warnings: OcrWarning[];
   engine: "seven-segment" | "tesseract" | "mixed";
+  classifier?: { status: DigitModelStatus; confidence: number };
   debug?: OcrDebug;
 }
 

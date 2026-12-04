@@ -9,7 +9,15 @@ getEnv();
 const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["@prisma/client", "bcryptjs", "geoip-lite", "web-push"],
+  serverExternalPackages: [
+    "@prisma/client",
+    "bcryptjs",
+    "geoip-lite",
+    "web-push",
+    "onnxruntime-node",
+    "good.db",
+    "better-sqlite3",
+  ],
   async headers() {
     return [
       {

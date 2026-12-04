@@ -1,0 +1,55 @@
+{
+  "active": "1.0.0",
+  "versions": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-04",
+      "model": "digits-v1.0.0.onnx",
+      "labels": "digits-v1.0.0.labels.json",
+      "contract": {
+        "classes": 18,
+        "inputHeight": 48,
+        "inputWidth": 32,
+        "channels": 1,
+        "normalization": "value = (pixel / 255 - 0.5) / 0.5"
+      },
+      "training": {
+        "synthetic": 60000,
+        "real": 772,
+        "collected": 0
+      },
+      "heldOut": {
+        "cells": 219,
+        "photos": 77,
+        "perDigit": {
+          "0": 0.9167,
+          "1": 0.94,
+          "2": 0.9048,
+          "3": 0.8947,
+          "4": 0.8,
+          "5": 0.9091,
+          "6": 0.7083,
+          "7": 0.6923,
+          "8": 0.5294,
+          "9": 0.4286
+        },
+        "fullValue": 0.6234,
+        "fullReading": 0.5584
+      },
+      "comparison": {
+        "testCells": 219,
+        "testPhotos": 77,
+        "agreementThreshold": 0.97,
+        "new": {
+          "version": "1.0.0",
+          "fullValue": 0.6234,
+          "wrongAgreement": 2
+        },
+        "previous": null,
+        "activated": true,
+        "forced": false,
+        "decision": "first_version"
+      }
+    }
+  ]
+}

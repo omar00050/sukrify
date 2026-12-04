@@ -1,4 +1,6 @@
 import { inferMeterDate, parseMeterTime } from "@/lib/ocr/meter-parser";
+import { classifyDigitCells } from "@/lib/ocr/digit-model/browser";
+import { recordOcrDiagnostic } from "@/lib/ocr/diagnostics";
 import { decodeSevenSegmentFrame } from "@/lib/ocr/seven-segment-reader";
 import type { SevenSegmentResult } from "@/lib/ocr/seven-segment/decoder";
 import type {
@@ -226,14 +228,34 @@ export async function extractSevenSegment({
     if (signal?.aborted) throw error;
     console.warn("[ocr] Top-row pass failed", error);
   }
-  onProgress?.({ stage: "parsing", progress: 0.7 });
+  onProgress?.({ stage: "parsing", progress: 0.68 });
+
+  const verdict = await classifyDigitCells(result.valueCells);
+  const classifier = {
+    status: verdict?.status ?? ("skipped" as const),
+    confidence: verdict?.confidence ?? 0,
+  };
+  if (verdict) {
+    recordOcrDiagnostic({
+      stage: "seven-segment",
+      message: `digit model ${verdict.status}`,
+      meta: { confidence: Math.round(verdict.confidence * 100) },
+    });
+  }
+  let valueConfidence = result.valueConfidence;
+  let overallConfidence = result.confidence;
+  const hasValue = result.value != null || Boolean(result.special);
+  if (hasValue && verdict?.status === "agree") {
+    valueConfidence = Math.max(valueConfidence, Math.round(verdict.confidence * 100));
+    overallConfidence = Math.max(overallConfidence, valueConfidence);
+  }
 
   const warnings: OcrWarning[] = [];
   if (result.value == null && !result.special) warnings.push("value_missing");
   if (!date) warnings.push("date_missing");
   if (!time) warnings.push("time_missing");
   if (time && !time.hasMeridiem) warnings.push("time_without_meridiem");
-  if (result.confidence < 55) warnings.push("low_confidence");
+  if (overallConfidence < 55) warnings.push("low_confidence");
 
   let measuredAt: string | null = null;
   let dateAssumedYear = false;
@@ -263,9 +285,9 @@ export async function extractSevenSegment({
     special: result.special,
     measuredAt,
     dateAssumedYear,
-    confidence: result.confidence,
+    confidence: overallConfidence,
     fields: {
-      value: { raw: result.valueRaw, confidence: result.valueConfidence },
+      value: { raw: result.valueRaw, confidence: valueConfidence },
       date: { raw: dateRaw, confidence: dateConfidence },
       time: {
         raw:
@@ -277,6 +299,7 @@ export async function extractSevenSegment({
     },
     warnings,
     engine: "seven-segment",
+    classifier,
     debug,
   };
 }

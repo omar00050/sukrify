@@ -285,15 +285,25 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "photos",
         title: "صور جهاز القياس",
         body: [
-          "تتم معالجة صور جهاز القياس للتعرف على الأرقام محلياً داخل جهازك افتراضياً. لا تُرفع الصور إلى خادم سُكريفاي، ولا نحتفظ بها بعد انتهاء المعالجة إلا إذا اخترت حفظها في التخزين المحلي للعرض داخل المتصفح.",
-          "الاستثناء الوحيد هو القراءة بالذكاء الاصطناعي: عندما لا تكون قراءة الجهاز واثقة بما يكفي وتكون متصلاً بالإنترنت، قد تُرسل صورة شاشة الجهاز المقصوصة تلقائياً إلى خدمات ذكاء اصطناعي مجانية لقراءة الأرقام. وإذا لم تنجح، يُعرض عليك زر «جرّب الذكاء الاصطناعي» لإرسالها إلى خطوة مدفوعة بعد موافقتك. التفاصيل في القسم التالي.",
+          "تتم معالجة صور جهاز القياس للتعرف على الأرقام محلياً داخل جهازك. لا تُرفع الصورة الكاملة إلى خادم سُكريفاي ولا نحتفظ بها بعد انتهاء المعالجة.",
+          "عند حفظ قراءة، يمكن حفظ صورة شاشة العداد المقصوصة (وليس الصورة الكاملة) كعينة تدريب مجهولة فقط إذا فعّلت خيار المشاركة في إعدادات الحساب، أو كان حسابك حساب إدارة. التفاصيل في قسم «عينات تحسين القراءة» أدناه.",
+          "الاستثناء الآخر هو القراءة بالذكاء الاصطناعي: عندما لا تكون قراءة الجهاز واثقة بما يكفي وتكون متصلاً بالإنترنت، قد تُرسل صورة شاشة الجهاز المقصوصة تلقائياً إلى خدمات ذكاء اصطناعي مجانية لقراءة الأرقام. وإذا لم تنجح، يُعرض عليك زر «جرّب الذكاء الاصطناعي» لإرسالها إلى خطوة مدفوعة بعد موافقتك. التفاصيل في القسم التالي.",
+        ],
+      },
+      {
+        id: "training-samples",
+        title: "عينات تحسين القراءة (اختيارية)",
+        body: [
+          "خيار «ساعدنا في تحسين قراءة العداد» في إعدادات الحساب متوقف افتراضياً. عند تفعيله، وعند حفظ قراءة من الكاميرا أو الرفع، نحفظ صورة شاشة العداد المقصوصة مع ما حفظته: القيمة والتاريخ والوقت وصباحاً/مساءً، والطريقة التي اقترحت القراءة، وهل عدّلتها يدوياً.",
+          "لا نحفظ مع العينة اسمك أو بريدك أو معرّف المريض أو عنوان IP أو الصورة الكاملة. تُستخدم العينات لتدريب نموذج قراءة أرقام خاص بسُكريفاي فقط، وقد تُصدَّر في ملف مضغوط لتدريب النموذج.",
+          "يمكنك إيقاف المشاركة في أي وقت من إعدادات الحساب، ويمكن للإدارة حذف جميع العينات المخزنة نهائياً من لوحة الإدارة. حسابات الإدارة تحفظ العينات تلقائياً عند الحفظ لغرض بناء النموذج.",
         ],
       },
       {
         id: "ai-reading",
         title: "القراءة بالذكاء الاصطناعي",
         body: [
-          "عند استخدام القراءة بالذكاء الاصطناعي، تُرسل صورة شاشة جهاز القياس المقصوصة فقط (بحد أقصى نحو 800 بكسل) إلى مزوّد ذكاء اصطناعي لقراءة القيمة والتاريخ والوقت. لا تتضمن الصورة اسمك أو بريدك أو أي بيانات حساب، ولا يخزّن سُكريفاي الصورة على خوادمه؛ يُحتفظ فقط ببصمة تجزئة غير قابلة للعكس لأغراض الحدود والإحصاءات.",
+          "عند استخدام القراءة بالذكاء الاصطناعي، تُرسل صورة شاشة جهاز القياس المقصوصة فقط (بحد أقصى نحو 800 بكسل) إلى مزوّد ذكاء اصطناعي لقراءة القيمة والتاريخ والوقت. لا تتضمن الصورة اسمك أو بريدك أو أي بيانات حساب، ولا يخزّن سُكريفاي صورة طلب الذكاء الاصطناعي نفسها؛ يُحتفظ فقط ببصمة تجزئة غير قابلة للعكس لأغراض الحدود والإحصاءات. عينات التدريب الاختيارية منفصلة ومشروحة في القسم السابق.",
           "قد تستخدم بعض خدمات الذكاء الاصطناعي المجانية الصور المُرسلة لتحسين نماذجها وفق سياساتها الخاصة. لا ترسل صورة إذا كنت لا توافق على ذلك؛ تظل القراءة على الجهاز وإدخال القيمة يدوياً متاحين دائماً.",
           "نتائج الذكاء الاصطناعي اقتراحات قابلة للخطأ، ويجب مراجعتها قبل الحفظ مثل أي قراءة أخرى. قد تُستخدم حدود استخدام يومية للخطوة المدفوعة، وتُحفظ عدادات مجهولة (المستخدم والتاريخ وبصمة الصورة) لعرض إحصاءات الاستخدام في لوحة الإدارة.",
         ],
@@ -415,15 +425,25 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         id: "photos",
         title: "Meter photos",
         body: [
-          "Meter photos are processed locally on your device to read the numbers. Photos are not uploaded to the Sukrify server, and we do not retain them after processing unless you choose to keep them in local browser storage for display.",
-          "The only exception is AI reading: when the on-device reading is not confident enough and you are online, the cropped meter-screen image may be sent automatically to free AI services to read the numbers. If those fail, a “Try AI” button offers to send it to a paid step after your confirmation. Details are in the next section.",
+          "Meter photos are processed locally on your device to read the numbers. The full photo is not uploaded to the Sukrify server, and we do not retain it after processing.",
+          "When you save a reading, the cropped meter-screen image (never the full photo) may be stored as an anonymous training sample only if you enabled the sharing option in Account settings, or if you are an admin. Details are in “Training samples” below.",
+          "The other exception is AI reading: when the on-device reading is not confident enough and you are online, the cropped meter-screen image may be sent automatically to free AI services to read the numbers. If those fail, a “Try AI” button offers to send it to a paid step after your confirmation. Details are in the next section.",
+        ],
+      },
+      {
+        id: "training-samples",
+        title: "Training samples (optional)",
+        body: [
+          "The “Help improve meter reading” option in Account settings is off by default. When it is on and you save a reading from the camera or an upload, we store the cropped meter-screen image together with what you saved: value, date, time, AM/PM, which reader suggested the reading, and whether you corrected it.",
+          "A sample never includes your name, email, patient id, IP address, or the full photo. Samples are used only to train Sukrify's own digit-reading model and may be exported as a zip archive for that training.",
+          "You can stop sharing at any time in Account settings, and an admin can permanently delete all stored samples from the admin dashboard. Admin accounts store samples automatically on save for building the model.",
         ],
       },
       {
         id: "ai-reading",
         title: "AI-assisted reading",
         body: [
-          "When AI reading is used, only the cropped meter-screen image (at most about 800 px) is sent to an AI provider to read the value, date, and time. It contains no name, email, or other account data, and Sukrify does not store the image on its servers; only a non-reversible hash is kept for limits and statistics.",
+          "When AI reading is used, only the cropped meter-screen image (at most about 800 px) is sent to an AI provider to read the value, date, and time. It contains no name, email, or other account data, and Sukrify does not store the AI request image itself; only a non-reversible hash is kept for limits and statistics. Optional training samples are separate and described in the previous section.",
           "Some free AI services may use submitted images to improve their models under their own policies. Do not send an image if you do not agree; on-device reading and manual entry remain available. AI results are suggestions and must be reviewed before saving.",
           "The paid step may have daily usage limits. Anonymous counters (user, date, image hash, provider, success) are stored to enforce those limits and to show usage statistics in the admin dashboard.",
         ],

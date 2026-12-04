@@ -648,6 +648,21 @@ export function BatchDraftRow({
                               ({draft.engine})
                             </span>
                           ) : null}
+                          {isAdmin && draft.classifier ? (
+                            <span
+                              dir="ltr"
+                              className={cn(
+                                "ms-1 rounded px-1 py-0.5 text-[8px] font-medium",
+                                draft.classifier === "agree"
+                                  ? "bg-status-inRangeSoft/60 text-status-inRange"
+                                  : draft.classifier === "disagree"
+                                    ? "bg-status-highSoft/60 text-status-high"
+                                    : "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              dm:{draft.classifier}
+                            </span>
+                          ) : null}
                           {confidence != null ? (
                             <span className={cn("ms-1.5 font-medium", confidence >= 75 ? "text-status-inRange" : confidence >= 50 ? "text-status-high" : "text-destructive")}>
                               {confidence}%

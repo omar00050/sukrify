@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   clampPoint,
   clamp01,
@@ -48,6 +48,7 @@ export function CropOverlay({
   resizeLabel,
   moveLabel,
   className,
+  smooth = false,
   disabled = false,
 }: {
   rect: NormalizedRect;
@@ -60,15 +61,51 @@ export function CropOverlay({
   resizeLabel: string;
   moveLabel?: string;
   className?: string;
+  smooth?: boolean;
   disabled?: boolean;
 }) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [animatedQuad, setAnimatedQuad] = useState<Quad | null>(quad ?? null);
+  const smoothTargetRef = useRef<Quad | null>(quad ?? null);
+
+  useEffect(() => {
+    smoothTargetRef.current = quad ?? null;
+    if (!smooth) setAnimatedQuad(quad ?? null);
+  }, [quad, smooth]);
+
+  useEffect(() => {
+    if (!smooth) return;
+    let frame = 0;
+    const tick = () => {
+      const target = smoothTargetRef.current;
+      setAnimatedQuad((current) => {
+        if (!target) return target;
+        if (!current) return target;
+        let moved = false;
+        const step = (index: 0 | 1 | 2 | 3) => {
+          const point = current[index];
+          const targetPoint = target[index];
+          const dx = targetPoint.x - point.x;
+          const dy = targetPoint.y - point.y;
+          if (Math.abs(dx) < 0.0008 && Math.abs(dy) < 0.0008) return point;
+          moved = true;
+          return { x: point.x + dx * 0.3, y: point.y + dy * 0.3 };
+        };
+        const next: Quad = [step(0), step(1), step(2), step(3)];
+        return moved ? next : current;
+      });
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [smooth]);
 
   const usingQuad = Boolean(quad && onQuadChange);
   const displayRect = mirrored ? mirrorNormalizedRect(rect) : rect;
-  const displayQuad = quad ? (mirrored ? mirrorQuadX(quad) : quad) : null;
+  const sourceQuad = smooth ? (animatedQuad ?? quad) : quad;
+  const displayQuad = sourceQuad ? (mirrored ? mirrorQuadX(sourceQuad) : sourceQuad) : null;
 
   function bounds() {
     return overlayRef.current?.getBoundingClientRect() ?? null;
@@ -191,7 +228,7 @@ export function CropOverlay({
       dir="ltr"
       className={cn("pointer-events-none absolute inset-0 touch-none select-none", className)}
     >
-      {usingQuad && quad ? (
+      {usingQuad && quad && displayQuad ? (
         <>
           <svg
             className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"

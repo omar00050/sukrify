@@ -34,18 +34,39 @@ const imageSchema = z
   .max(3_500_000)
   .refine((value) => IMAGE_DATA_URL.test(value), "invalid image");
 
+const classifierSchema = z.enum(["agree", "disagree", "skipped"]).optional();
+
+function classifierTrace(classifier: "agree" | "disagree" | "skipped" | undefined) {
+  if (!classifier) return [];
+  return [
+    {
+      provider: "digit-model" as const,
+      model: "digit-model",
+      status:
+        classifier === "agree"
+          ? ("succeeded" as const)
+          : classifier === "disagree"
+            ? ("failed" as const)
+            : ("skipped" as const),
+      reason: classifier,
+    },
+  ];
+}
+
 const bodySchema = z.discriminatedUnion("mode", [
   z.object({
     mode: z.literal("free"),
     patientId: z.string().uuid(),
     image: imageSchema,
     device: deviceSchema,
+    classifier: classifierSchema,
   }),
   z.object({
     mode: z.literal("paid"),
     patientId: z.string().uuid(),
     image: imageSchema,
     device: deviceSchema,
+    classifier: classifierSchema,
   }),
   z.object({
     mode: z.literal("report"),
@@ -141,7 +162,9 @@ export async function POST(request: Request) {
         agreement: result.agreement,
         paidAvailable,
         paidStatus: paid,
-        adminTrace: user.isAdmin ? result.trace : undefined,
+        adminTrace: user.isAdmin
+          ? [...classifierTrace(body.classifier), ...result.trace]
+          : undefined,
       });
     }
 
@@ -160,15 +183,18 @@ export async function POST(request: Request) {
       paidAvailable: result.paidAvailable,
       paidStatus: result.paidStatus,
       adminTrace: user.isAdmin
-        ? result.attempts.map((attempt) => ({
-            provider: attempt.provider,
-            model: attempt.model,
-            keyIndex: attempt.keyIndex,
-            status: attempt.success ? ("succeeded" as const) : ("failed" as const),
-            reason: attempt.reason,
-            httpStatus: attempt.status,
-            latencyMs: attempt.latencyMs,
-          }))
+        ? [
+            ...classifierTrace(body.classifier),
+            ...result.attempts.map((attempt) => ({
+              provider: attempt.provider,
+              model: attempt.model,
+              keyIndex: attempt.keyIndex,
+              status: attempt.success ? ("succeeded" as const) : ("failed" as const),
+              reason: attempt.reason,
+              httpStatus: attempt.status,
+              latencyMs: attempt.latencyMs,
+            })),
+          ]
         : undefined,
     });
   } catch (error) {

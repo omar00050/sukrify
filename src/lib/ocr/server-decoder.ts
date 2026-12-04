@@ -1,5 +1,7 @@
 import sharp from "sharp";
 import { decodeSevenSegment, type SevenSegmentResult } from "@/lib/ocr/seven-segment/decoder";
+import { classifyDigitCellsServer } from "@/lib/ocr/digit-model/server";
+import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
 import type { DateFormat } from "@/types/domain";
 
 export interface ServerDecodedReading {
@@ -13,6 +15,8 @@ export interface ServerDecodedReading {
   timeConfidence: number;
   confidence: number;
   detection: "crop" | "bright-region" | "dark-region" | "full";
+  classifier?: { status: DigitModelStatus; confidence: number };
+  rawValueConfidence?: number;
   latencyMs: number;
 }
 
@@ -203,12 +207,20 @@ export async function decodeMeterImage(
   const started = Date.now();
   const maxWidth = mode === "crop" ? 900 : 1280;
   const gray = await loadGray(buffer, maxWidth);
-  let best: { payload: Omit<ServerDecodedReading, "detection" | "latencyMs">; detection: ServerDecodedReading["detection"] } | null = null;
+  let best: {
+    payload: Omit<ServerDecodedReading, "detection" | "latencyMs" | "classifier">;
+    detection: ServerDecodedReading["detection"];
+    result: SevenSegmentResult;
+  } | null = null;
 
-  const direct = toPayload(decodeGray(gray, dateFormat));
-  best = { payload: direct, detection: mode === "crop" ? "crop" : "full" };
+  const directResult = decodeGray(gray, dateFormat);
+  best = {
+    payload: toPayload(directResult),
+    detection: mode === "crop" ? "crop" : "full",
+    result: directResult,
+  };
 
-  if (mode === "full" && (direct.value == null && !direct.special)) {
+  if (mode === "full" && (directResult.value == null && !directResult.special)) {
     const bright = findRegionRect(gray, "bright");
     const dark = findRegionRect(gray, "dark");
     const candidates: Array<{ rect: { x: number; y: number; width: number; height: number }; detection: ServerDecodedReading["detection"] }> = [];
@@ -227,9 +239,10 @@ export async function decodeMeterImage(
     });
     for (const candidate of candidates) {
       try {
-        const payload = toPayload(decodeGray(cropGray(gray, candidate.rect), dateFormat));
+        const result = decodeGray(cropGray(gray, candidate.rect), dateFormat);
+        const payload = toPayload(result);
         if (!best || scoreReading(payload) > scoreReading(best.payload)) {
-          best = { payload, detection: candidate.detection };
+          best = { payload, detection: candidate.detection, result };
         }
       } catch {
         // Try the next candidate.
@@ -237,9 +250,22 @@ export async function decodeMeterImage(
     }
   }
 
+  const rawValueConfidence = best!.payload.valueConfidence;
+  const verdict = await classifyDigitCellsServer(best!.result.valueCells);
+  let classifier: ServerDecodedReading["classifier"];
+  if (verdict) {
+    classifier = { status: verdict.status, confidence: verdict.confidence };
+    if (verdict.status === "agree" && (best!.payload.value != null || best!.payload.special)) {
+      best!.payload.valueConfidence = Math.max(best!.payload.valueConfidence, 0.92);
+      best!.payload.confidence = Math.max(best!.payload.confidence, best!.payload.valueConfidence);
+    }
+  }
+
   return {
     ...best!.payload,
     detection: best!.detection,
+    classifier,
+    rawValueConfidence,
     latencyMs: Date.now() - started,
   };
 }

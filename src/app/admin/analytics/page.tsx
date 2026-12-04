@@ -19,6 +19,7 @@ import { getEnv } from "@/lib/env";
 import { getAiUsageStats } from "@/lib/ocr/ai/usage";
 import { AnalyticsTrendChart, type AnalyticsPoint } from "@/components/admin/analytics-trend-chart";
 import { AiHealthCheck } from "@/components/admin/ai-health-check";
+import { OcrSamplesCard } from "@/components/admin/ocr-samples-card";
 import type { AppLocale } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
@@ -388,6 +389,8 @@ export default async function AdminAnalyticsPage({
         </div>
 
         <AiHealthCheck />
+
+        <OcrSamplesCard />
 
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[620px] text-start text-[12px]">

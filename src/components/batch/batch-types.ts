@@ -6,6 +6,7 @@ import type {
   GlucoseUnit,
 } from "@/types/domain";
 import type { OcrDebug, OcrWarning, ReadingExtraction } from "@/lib/ocr";
+import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
 import { fromDisplayGlucose, normalizeReadingValue } from "@/lib/glucose";
 import { parseZonedDateTimeLocal } from "@/lib/timezone";
 
@@ -34,6 +35,7 @@ export interface BatchDraft {
   warnings: OcrWarning[];
   debug?: OcrDebug;
   engine?: ReadingExtraction["engine"] | "server";
+  classifier?: DigitModelStatus;
   meridiemRequired: boolean;
   meridiem: "AM" | "PM" | null;
   dateAssumedYear: boolean;

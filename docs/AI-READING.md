@@ -62,6 +62,39 @@ AI readings are also checked against the batch context (`src/lib/ocr/ai-date-che
 
 Date-only AI answers are applied with the row's time when a time is available.
 
+## Auto-detect and the live loop
+
+- The live camera and the photo crop dialog share an explicit **Auto-detect: On/Off** toggle (persisted in localStorage). Off means no detection work at all and the last frame stays put. Dragging a handle while On pauses detection temporarily ("Paused (manual adjust)") with a Resume action; it never silently switches off.
+- Frames are sent to the OpenCV worker as transferred ImageBitmaps created from the video element (no main-thread getImageData), one frame in flight at a time with dropped frames instead of queues. The loop uses requestVideoFrameCallback when available and falls back to a timer.
+- Detection runs on a 480 px-wide copy; optical-flow corner tracking runs between frames, ROI-restricted re-detection when tracking is lost, and a full detection every 8th frame to correct drift. The warp sent to the decoder uses a 720 px copy.
+- The overlay interpolates corners at display refresh rate, so the frame looks smooth even though detection and tracking run slower.
+- Measured on Chromium (desktop and 4x CPU-throttled mobile emulation, synthetic camera frames): live throughput went from ~20-24 updates/s to ~50-56 updates/s, with the same corner accuracy (mean error ~23-24 px on a 1280 px frame). The bundled OpenCV.js build is SINGLE_FILE with PTHREADS disabled and no SIMD flags; no faster compatible prebuilt build is available offline, so the binary was not switched.
+
+## Digit classifier (extra voter)
+
+A tiny seven-segment classifier (`public/models/digits-v1.0.0.onnx`, 243 KB, 48x32 grayscale) runs as an extra voter next to the rule decoder. It never reads alone:
+- Versions are semantic and listed in `public/models/models.json` (`active` plus per-version date, training counts, held-out accuracy and file names). The app loads the active version; rolling back is a one-line change to `active`, with the old model file kept.
+- The service worker caches model files under a `sukrify-model-<version>` cache and drops caches for other versions on activate, so switching versions never serves stale weights.
+
+- It receives exactly the digit cells the rule decoder extracted for the value field (no labels are used to find cells).
+- If the rule decoder and the classifier agree on every digit with at least **0.97** softmax confidence each, the value is accepted with high confidence and the AI value fallback is skipped (date/time still drive the AI decision).
+- Any disagreement, or a classifier confidence below the threshold, leaves today's behavior unchanged; the rule decoder's characters are never overridden.
+- Live camera voting uses the same rule: an agreeing frame gets a 1.5x vote weight, a disagreeing frame 0.75x; the voted digits still come from the rule decoder.
+- Date, time, and AM/PM are not classified. The model is only used for the value.
+- Browser: onnxruntime-web (wasm) is loaded lazily when the camera/upload screen opens; the runtime and model are cached by the service worker. Server: onnxruntime-node inside `/api/ocr/decode`. If either runtime fails to load, everything works exactly as before.
+- Admin trace: an AI read starts with a `digit-model` entry (agree = succeeded, disagree = failed, skipped) and the draft row shows a `dm:` badge for admins.
+
+Measured acceptance: raising the threshold to 0.97 removed the one wrong agreement found at 0.96 (newPH 78 vs 87); at 0.97 no wrong reading was accepted on `tests/fixtures/meter/real`, `newPH`, or the named fixtures.
+
+## Training samples (opt-in)
+
+- On save, the cropped, 8%-margin LCD image (JPEG, around 30-50 KB, never the full photo) can be stored together with the saved value/date/time/AM-PM, the reader that suggested it (rule, classifier, server, AI), and whether the user corrected it.
+- Samples live in their **own SQLite file**, not in `sokra.db`: `prisma/ocr-samples.db` by default, or `OCR_SAMPLES_DB_PATH`. It uses good.db's `SQLiteDriver` with a dedicated `ocr_samples` table (flat keys, one row per sample, images as base64 strings) plus a small `index` row so counting, caps, and deletions never read images. **Persist this file across deploys and back it up separately from `sokra.db`.** If the file is missing or unreadable, only sample saving is skipped (a warning is logged); readings are never blocked.
+- Per-user daily drops are rate limited; the total is capped at 5000 and the oldest uncorrected samples are removed first.
+- Admins (ADMIN_EMAILS) store samples automatically; everyone else must enable "Help improve meter reading" in Account settings (off by default, AR/EN).
+- No user id, patient id, IP, or other personal data is stored with a sample. Per-user daily drops are rate limited; the total is capped at 5000 and the oldest uncorrected samples are removed first.
+- Admins can see counts, delete everything, and export a zip (images plus labels.json) from the analytics page. `scripts/ocr-train/import_collected.py` imports that zip into `training-data/meter/collected/` and adds the cells to training with the same group split rules.
+
 ## Provider ordering, timeouts, and cooldowns
 
 - Per-model timeout: **15 seconds** for free models; **8 seconds** for the paid OpenCode Go vision models (primary starts immediately, backup hedged after 3.5s).

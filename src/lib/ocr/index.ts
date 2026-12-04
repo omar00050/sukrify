@@ -14,6 +14,7 @@ export { parseMeterDate, parseMeterTime, parseMeterValue } from "@/lib/ocr/meter
 export { decodeSevenSegment } from "@/lib/ocr/seven-segment/decoder";
 export type { SevenSegmentResult } from "@/lib/ocr/seven-segment/decoder";
 
+import { prepareDigitModel } from "@/lib/ocr/digit-model/browser";
 import { HybridMeterExtractor } from "@/lib/ocr/hybrid-extractor";
 import { LcdWorkerClient } from "@/lib/ocr/lcd-detector";
 import { warmupSevenSegment } from "@/lib/ocr/seven-segment-reader";
@@ -33,6 +34,8 @@ export function prepareOcr(): Promise<void> {
         client.dispose();
       }
       await warmupSevenSegment();
+      // The classifier is an optional extra voter; warm it in the background.
+      void prepareDigitModel();
     })();
   }
   return preloadPromise;

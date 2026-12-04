@@ -19,6 +19,8 @@ data/*.db
 data/*.db-journal
 prisma/*.db
 prisma/*.db-journal
+prisma/*.db-wal
+prisma/*.db-shm
 
 # misc
 .DS_Store
@@ -39,6 +41,7 @@ package-lock.json
 
 # generated OCR runtime assets
 /public/opencv
+/public/onnx
 /public/ocr
 training-data
 tests

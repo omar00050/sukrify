@@ -8,6 +8,7 @@ import {
   Flashlight,
   FlashlightOff,
   LoaderCircle,
+  Pause,
   RefreshCcw,
   ScanLine,
   SwitchCamera,
@@ -19,6 +20,13 @@ import { computeObjectFitRect, expandQuad, quadBounds, type Quad } from "@/lib/o
 import { LcdWorkerClient } from "@/lib/ocr/lcd-detector";
 import { decodeSevenSegmentFrame } from "@/lib/ocr/seven-segment-reader";
 import { requestServerDecode } from "@/lib/ocr/server-decode";
+import { classifyDigitCells } from "@/lib/ocr/digit-model/browser";
+import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
+import { recordOcrDiagnostic } from "@/lib/ocr/diagnostics";
+import {
+  loadAutoDetectPreference,
+  saveAutoDetectPreference,
+} from "@/lib/ocr/auto-detect-preference";
 import {
   DECODE_MIN_INTERVAL_MS,
   LIVE_TICK_MS,
@@ -56,6 +64,9 @@ type LiveReading = {
   low: boolean;
 };
 
+const LIVE_FRAME_MAX_WIDTH = 720;
+const LIVE_DETECT_WIDTH = 480;
+const LIVE_WARP_WIDTH = 720;
 const HIGH_RES = {
   width: { ideal: 3840 },
   height: { ideal: 2160 },
@@ -210,6 +221,8 @@ export function MeterCamera({
   const [detectorLoading, setDetectorLoading] = useState(false);
   const [detectorFailed, setDetectorFailed] = useState(false);
   const [detectorReloadKey, setDetectorReloadKey] = useState(0);
+  const [autoDetect, setAutoDetect] = useState(true);
+  const [autoPaused, setAutoPaused] = useState(false);
   const [liveReading, setLiveReading] = useState<LiveReading | null>(null);
   const [liveGuidance, setLiveGuidance] = useState<LiveGuidance>("searching");
   const [liveQuality, setLiveQuality] = useState(0);
@@ -232,6 +245,10 @@ export function MeterCamera({
   useEffect(() => {
     manualOverrideRef.current = manualOverride;
   }, [manualOverride]);
+
+  useEffect(() => {
+    setAutoDetect(loadAutoDetectPreference(true));
+  }, []);
 
   useEffect(() => {
     if (!cameraId) return;
@@ -632,18 +649,28 @@ export function MeterCamera({
   captureFrameRef.current = captureFrame;
 
   useEffect(() => {
-    if (status !== "ready" || manualOverride) return;
+    if (status !== "ready" || !autoDetect || autoPaused) return;
     let cancelled = false;
-    let timeout = 0;
-    let detecting = false;
+    let inFlight = false;
     let decoding = false;
-    let failed = false;
     let lastDecode = 0;
     let lastTopRowAt = 0;
     let lastFps = -1;
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) return;
+    let lastClassifierStatus: DigitModelStatus | null = null;
+    let frameHandle = 0;
+    let usedVideoCallback = false;
+    let timer = 0;
+    const stats = {
+      frames: 0,
+      dropped: 0,
+      capture: 0,
+      roundtrip: 0,
+      draw: 0,
+      detect: 0,
+      track: 0,
+      warp: 0,
+      since: performance.now(),
+    };
     const assistCanvas = document.createElement("canvas");
     let serverInFlight: AbortController | null = null;
     let lastServerAt = 0;
@@ -710,6 +737,17 @@ export function MeterCamera({
           gray.height,
           { dateFormat, topRowOnly: kind === "top-row" },
         );
+        const verdict =
+          kind === "full" ? await classifyDigitCells(result.valueCells) : null;
+        if (verdict && verdict.status !== lastClassifierStatus) {
+          lastClassifierStatus = verdict.status;
+          recordOcrDiagnostic({
+            stage: "seven-segment",
+            message: `digit model ${verdict.status}`,
+            meta: { confidence: Math.round(verdict.confidence * 100) },
+          });
+        }
+        if (cancelled || manualOverrideRef.current) return;
         const latency = performance.now() - started;
         decodeLatencyRef.current = latency;
         decodeIntervalRef.current = nextDecodeInterval(decodeIntervalRef.current, latency);
@@ -748,6 +786,7 @@ export function MeterCamera({
           now: performance.now(),
           kind,
           fused,
+          classifier: verdict?.status,
         });
         const snapshot = reader.snapshot();
         publish(snapshot);
@@ -824,22 +863,28 @@ export function MeterCamera({
       void maybeAutoCapture(performance.now());
     }
 
-    async function tick() {
-      if (cancelled) return;
-      const video = videoRef.current;
-      if (!video || !video.videoWidth || detecting) {
-        timeout = window.setTimeout(tick, LIVE_TICK_MS);
+    async function processFrame() {
+      const element = videoRef.current;
+      if (!element || !element.videoWidth) return;
+      const scale = Math.min(1, LIVE_FRAME_MAX_WIDTH / element.videoWidth);
+      const width = Math.max(1, Math.round(element.videoWidth * scale));
+      const height = Math.max(1, Math.round(element.videoHeight * scale));
+      const captureStarted = performance.now();
+      let bitmap: ImageBitmap;
+      try {
+        bitmap = await createImageBitmap(element, {
+          resizeWidth: width,
+          resizeHeight: height,
+          resizeQuality: "medium",
+        });
+      } catch {
         return;
       }
-      const scale = Math.min(1, 640 / video.videoWidth);
-      const width = Math.max(1, Math.round(video.videoWidth * scale));
-      const height = Math.max(1, Math.round(video.videoHeight * scale));
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
+      if (cancelled) {
+        bitmap.close();
+        return;
       }
-      context!.drawImage(video, 0, 0, width, height);
-      const image = context!.getImageData(0, 0, width, height);
+      stats.capture += performance.now() - captureStarted;
       const now = performance.now();
       const wantDecode =
         !decoding &&
@@ -849,10 +894,22 @@ export function MeterCamera({
         detectorRef.current = new LcdWorkerClient();
         setDetectorLoading(true);
       }
-      detecting = true;
+      const roundtripStarted = performance.now();
       try {
-        const result = await detectorRef.current.detectFrame(image, wantDecode);
-        if (cancelled || manualOverrideRef.current) return;
+        const result = await detectorRef.current.detectBitmap(bitmap, {
+          decode: wantDecode,
+          detectWidth: LIVE_DETECT_WIDTH,
+          warpWidth: LIVE_WARP_WIDTH,
+        });
+        stats.roundtrip += performance.now() - roundtripStarted;
+        stats.frames += 1;
+        if (result.timing) {
+          stats.draw += result.timing.draw;
+          stats.detect += result.timing.detect;
+          stats.track += result.timing.track;
+          stats.warp += result.timing.warp;
+        }
+        if (cancelled) return;
         setDetectorLoading(false);
         const roundedFps = Math.round(result.fps);
         if (roundedFps !== lastFps) {
@@ -913,36 +970,84 @@ export function MeterCamera({
           }
         }
         void maybeAutoCapture(performance.now());
+        if (process.env.NODE_ENV === "development" && now - stats.since > 2000) {
+          const frames = Math.max(1, stats.frames);
+          console.info(
+            `[live-ocr] ${((stats.frames * 1000) / (now - stats.since)).toFixed(1)} fps · capture ${(stats.capture / frames).toFixed(1)} ms · roundtrip ${(stats.roundtrip / frames).toFixed(1)} ms · worker draw ${(stats.draw / frames).toFixed(1)} / detect ${(stats.detect / frames).toFixed(1)} / track ${(stats.track / frames).toFixed(1)} / warp ${(stats.warp / frames).toFixed(1)} ms · dropped ${stats.dropped}`,
+          );
+          stats.frames = 0;
+          stats.dropped = 0;
+          stats.capture = 0;
+          stats.roundtrip = 0;
+          stats.draw = 0;
+          stats.detect = 0;
+          stats.track = 0;
+          stats.warp = 0;
+          stats.since = now;
+        }
       } catch {
         if (!cancelled) {
-          failed = true;
           setDetectorFailed(true);
           setDetectorLoading(false);
           setTrackingStatus("searching");
         }
-      } finally {
-        detecting = false;
-        if (!cancelled && !failed) {
-          timeout = window.setTimeout(tick, LIVE_TICK_MS);
-        }
       }
     }
 
-    void tick();
+    function schedule() {
+      if (cancelled) return;
+      const element = videoRef.current;
+      if (!element) return;
+      if (typeof element.requestVideoFrameCallback === "function") {
+        usedVideoCallback = true;
+        frameHandle = element.requestVideoFrameCallback(() => {
+          if (cancelled) return;
+          if (!inFlight) {
+            inFlight = true;
+            void processFrame().finally(() => {
+              inFlight = false;
+            });
+          } else {
+            stats.dropped += 1;
+          }
+          schedule();
+        });
+      } else {
+        timer = window.setTimeout(() => {
+          if (cancelled) return;
+          if (!inFlight) {
+            inFlight = true;
+            void processFrame().finally(() => {
+              inFlight = false;
+            });
+          } else {
+            stats.dropped += 1;
+          }
+          schedule();
+        }, Math.max(16, LIVE_TICK_MS));
+      }
+    }
+
+    schedule();
     return () => {
       cancelled = true;
       serverInFlight?.abort();
-      window.clearTimeout(timeout);
+      if (timer) window.clearTimeout(timer);
+      const element = videoRef.current;
+      if (usedVideoCallback && element && typeof element.cancelVideoFrameCallback === "function") {
+        element.cancelVideoFrameCallback(frameHandle);
+      }
       void detectorRef.current?.reset().catch(() => undefined);
     };
-    // Detector loop restarts on camera/manual state changes.
+    // Detector loop restarts on camera/auto-detect state changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, cameraId, manualOverride, detectorReloadKey]);
+  }, [status, cameraId, autoDetect, autoPaused, detectorReloadKey]);
 
   function beginManualRect(next: NormalizedRect) {
     setCrop(next);
     manualOverrideRef.current = true;
     setManualOverride(true);
+    if (autoDetect) setAutoPaused(true);
     setLiveReading(null);
     setShowTip(false);
   }
@@ -953,16 +1058,33 @@ export function MeterCamera({
     detectedQuadRef.current = next;
     manualOverrideRef.current = true;
     setManualOverride(true);
+    if (autoDetect) setAutoPaused(true);
     setLiveReading(null);
     setShowTip(false);
   }
 
+  function toggleAutoDetect() {
+    const next = !autoDetect;
+    saveAutoDetectPreference(next);
+    setAutoDetect(next);
+    setAutoPaused(false);
+    setLiveReading(null);
+    setShowTip(false);
+    if (next) {
+      setManualOverride(false);
+      manualOverrideRef.current = false;
+      setManualQuad(null);
+      setTrackingStatus("searching");
+      resetLiveReader();
+      void detectorRef.current?.reset().catch(() => undefined);
+    }
+  }
+
   async function resumeAutoDetect() {
+    setAutoPaused(false);
     setManualOverride(false);
     manualOverrideRef.current = false;
     setManualQuad(null);
-    setDetectedQuad(null);
-    detectedQuadRef.current = null;
     setLiveReading(null);
     setShowTip(false);
     setTrackingStatus("searching");
@@ -988,7 +1110,9 @@ export function MeterCamera({
   const overlayQuad = manualOverride ? manualQuad : detectedQuad;
   const lockedTone =
     Boolean(liveReading && !liveReading.low && !manualOverride && detectedQuad);
-  const guidanceLabel = manualOverride
+  const guidanceLabel = autoPaused
+    ? t("autoDetectPaused")
+    : manualOverride
     ? t("manualCropActive")
     : trackingStatus !== "locked"
       ? t("searchingScreen")
@@ -1043,6 +1167,7 @@ export function MeterCamera({
                   onQuadChange={overlayQuad ? beginManualQuad : undefined}
                   mirrored={mirrored}
                   tone={lockedTone ? "locked" : "searching"}
+                  smooth={autoDetect && !autoPaused && !manualOverride}
                   label={t("cropAria")}
                   resizeLabel={t("adjustCrop")}
                   moveLabel={t("moveCrop")}
@@ -1184,6 +1309,30 @@ export function MeterCamera({
           <Button
             type="button"
             size="sm"
+            variant={autoDetect ? "default" : "outline"}
+            onClick={toggleAutoDetect}
+            className="h-9 gap-1.5 text-[10px]"
+            aria-pressed={autoDetect}
+          >
+            <ScanLine className={cn("h-3.5 w-3.5", !autoDetect && "opacity-50")} />
+            {autoDetect ? t("autoDetectOn") : t("autoDetectOff")}
+          </Button>
+          {autoDetect && autoPaused ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void resumeAutoDetect()}
+              className="h-9 gap-1.5 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-900 dark:text-amber-200"
+            >
+              <Pause className="h-3.5 w-3.5" />
+              {t("autoDetectPaused")}
+              <span className="underline">{t("autoDetectResume")}</span>
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
             variant="outline"
             onClick={() => void switchCamera()}
             className="h-9 max-w-[190px] gap-1.5 text-[10px]"
@@ -1248,15 +1397,8 @@ export function MeterCamera({
           {capturing ? <Spinner /> : <Camera className="h-5 w-5" />}
           {capturedCount > 0 ? t("captureNext") : t("capture")}
         </Button>
-        {manualOverride || detectorFailed ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              detectorFailed ? retryDetector() : void resumeAutoDetect()
-            }
-          >
+        {detectorFailed ? (
+          <Button type="button" variant="outline" size="sm" onClick={() => retryDetector()}>
             <ScanLine />
             {t("autoDetect")}
           </Button>

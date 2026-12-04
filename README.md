@@ -174,6 +174,7 @@ Full runbook, backups, HTTPS, and updates: [docs/DEPLOYMENT.md](./docs/DEPLOYMEN
 | `GEMINI_API_KEY` / `_1` / `_2` | No | Gemini free-tier keys with automatic failover. |
 | `OPENCODE_GO_API_KEY` | No | Paid Go vision step (proof-verified models), only after a user tap. |
 | `OCR_OPENCODE_DAILY_LIMIT` / `OCR_OPENCODE_PER_IMAGE_LIMIT` | No | Paid-step limits (default 20/day, 3/image). |
+| `OCR_SAMPLES_DB_PATH` | No | Optional training-sample SQLite file (default `prisma/ocr-samples.db`). Persist and back it up separately from `sokra.db`. |
 | `PORT` | No | Server port, default 3000. |
 
 Invalid configuration fails fast with a message naming the variable. See [AI-READING.md](./docs/AI-READING.md) for provider details.

@@ -584,7 +584,11 @@
     "imageDecodeFailed": "Some photos could not be decoded. Export them as JPEG or retake the photo.",
     "photoReadFailed": "Couldn't read this photo, pick it again.",
     "photoReadFailedMany": "Couldn't read {count} photos, pick them again.",
-    "pickAgain": "Pick again"
+    "pickAgain": "Pick again",
+    "autoDetectOn": "Auto-detect: On",
+    "autoDetectOff": "Auto-detect: Off",
+    "autoDetectPaused": "Paused (manual adjust)",
+    "autoDetectResume": "Resume"
   },
   "Ocr": {
     "title": "Meter scan",
@@ -808,7 +812,16 @@
     "aiHealthCooldown": "Cooldown",
     "aiHealthError": "The health check could not run.",
     "aiHealthYes": "Yes",
-    "aiHealthNo": "No"
+    "aiHealthNo": "No",
+    "ocrSamplesTitle": "Training samples",
+    "ocrSamplesDesc": "Anonymized cropped screens saved from readings (no user or patient data).",
+    "ocrSamplesTotal": "Samples",
+    "ocrSamplesCorrected": "Corrected",
+    "ocrSamplesExport": "Export training zip",
+    "ocrSamplesDelete": "Delete all",
+    "ocrSamplesDeleteConfirm": "Delete every stored training sample? This cannot be undone.",
+    "ocrSamplesDeleted": "All training samples deleted.",
+    "ocrSamplesError": "Could not complete the request."
   },
   "AccountSettings": {
     "title": "Account settings",
@@ -1019,5 +1032,14 @@
     "pushDeniedToast": "Notifications are blocked in your browser settings.",
     "pushErrorToast": "Could not change the notification setting.",
     "saveError": "Could not save the notification preference."
+  },
+  "OcrSharing": {
+    "title": "Help improve meter reading",
+    "desc": "Share the cropped meter screen anonymously when you save a reading. Only the cropped screen and the values you saved are stored — never the full photo, your account, or patient details.",
+    "toggleLabel": "Share the cropped screen image anonymously",
+    "enabledToast": "Thanks — new saved readings will share the cropped screen.",
+    "disabledToast": "Sharing turned off.",
+    "errorToast": "Could not update the setting.",
+    "adminNote": "Admin accounts always store saved crops to build the model; this switch is managed automatically."
   }
 }

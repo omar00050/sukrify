@@ -40,7 +40,7 @@ export type AiFailureReason =
   | "unavailable";
 
 export interface AiTraceEntry {
-  provider: "openrouter" | "gemini" | "opencode";
+  provider: "openrouter" | "gemini" | "opencode" | "digit-model";
   model: string;
   keyIndex?: number;
   status: "succeeded" | "failed" | "cancelled" | "skipped";

@@ -5,6 +5,7 @@ export interface ServerDecodeReading extends AiReadingPayload {
   dateConfidence: number;
   timeConfidence: number;
   detection: "crop" | "bright-region" | "dark-region" | "full";
+  classifier?: { status: "agree" | "disagree" | "skipped"; confidence: number };
   latencyMs: number;
 }
 

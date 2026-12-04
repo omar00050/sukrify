@@ -26,6 +26,7 @@ model User {
   aiUsage           AiUsage[]
   notifyContributorActivity Boolean @default(true)
   notifyReadingDecisions    Boolean @default(true)
+  shareOcrSamples           Boolean @default(false)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 }
@@ -207,3 +208,5 @@ model ProviderKeyState {
   @@unique([provider, model, keyIndex])
   @@index([provider, resetAt])
 }
+
+

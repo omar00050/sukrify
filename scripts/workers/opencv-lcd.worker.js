@@ -5,6 +5,9 @@ importScripts("/opencv/opencv.js");
 const DETECT_EVERY = 8;
 const MAX_CANDIDATES = 8;
 const WARP_MARGIN = 0.08;
+const DETECT_WIDTH = 480;
+const WARP_WIDTH = 720;
+const MAX_WARP_WIDTH = 1000;
 
 let cvPromise = null;
 let previousGray = null;
@@ -384,6 +387,50 @@ function findQuad(cv, gray, width, height) {
   }
 }
 
+function findQuadNear(cv, gray, width, height, hint) {
+  const xs = hint.map((point) => point.x * width);
+  const ys = hint.map((point) => point.y * height);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const span = Math.max(maxX - minX, maxY - minY);
+  const pad = Math.max(16, span * 0.35);
+  const x = clamp(Math.floor(minX - pad), 0, Math.max(0, width - 32));
+  const y = clamp(Math.floor(minY - pad), 0, Math.max(0, height - 32));
+  const w = clamp(Math.ceil(maxX + pad) - x, 32, width - x);
+  const h = clamp(Math.ceil(maxY + pad) - y, 32, height - y);
+  const roi = gray.roi(new cv.Rect(x, y, w, h));
+  try {
+    const detection = findQuad(cv, roi, w, h);
+    if (!detection || !detection.quad) return null;
+    return {
+      ...detection,
+      quad: detection.quad.map((point) => ({
+        x: (point.x * w + x) / width,
+        y: (point.y * h + y) / height,
+      })),
+    };
+  } finally {
+    roi.delete();
+  }
+}
+
+function bitmapToGray(cv, bitmap, targetWidth) {
+  const scale = Math.min(1, targetWidth / Math.max(1, bitmap.width));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(bitmap, 0, 0, width, height);
+  const image = context.getImageData(0, 0, width, height);
+  const rgba = cv.matFromImageData(image);
+  const gray = new cv.Mat();
+  cv.cvtColor(rgba, gray, cv.COLOR_RGBA2GRAY);
+  rgba.delete();
+  return { gray, width, height };
+}
+
 function trackQuad(cv, gray, width, height) {
   if (!previousGray || !previousCorners || previousGray.cols !== gray.cols || previousGray.rows !== gray.rows) {
     return null;
@@ -569,6 +616,97 @@ async function handleDetect(message) {
   }
 }
 
+async function handleFrame(message) {
+  const cv = await ready();
+  const started = performance.now();
+  const bitmap = message.bitmap;
+  const detectWidth = clamp(message.detectWidth || DETECT_WIDTH, 240, 640);
+  const warpWidth = clamp(message.warpWidth || WARP_WIDTH, 320, MAX_WARP_WIDTH);
+  let detectFrame = null;
+  let wideFrame = null;
+  let corners = null;
+  let mode = "searching";
+  let warped = null;
+  let motionPx = 0;
+  const timing = { draw: 0, detect: 0, track: 0, warp: 0 };
+  try {
+    const drawStarted = performance.now();
+    detectFrame = bitmapToGray(cv, bitmap, detectWidth);
+    timing.draw = performance.now() - drawStarted;
+    const width = detectFrame.width;
+    const height = detectFrame.height;
+    const fullDetectFrame = frameIndex % DETECT_EVERY === 0;
+
+    if (previousCorners && !fullDetectFrame) {
+      const trackStarted = performance.now();
+      corners = trackQuad(cv, detectFrame.gray, width, height);
+      timing.track = performance.now() - trackStarted;
+      if (corners) mode = "tracking";
+    }
+    if (!corners) {
+      const detectStarted = performance.now();
+      const near =
+        !fullDetectFrame && previousCorners
+          ? findQuadNear(cv, detectFrame.gray, width, height, previousCorners)
+          : null;
+      const detection = near || findQuad(cv, detectFrame.gray, width, height);
+      timing.detect = performance.now() - detectStarted;
+      if (detection && detection.quad) {
+        corners = detection.quad;
+        mode = near ? "tracking" : "detected";
+      }
+    }
+    if (corners) {
+      const alpha = mode === "detected" ? 0.55 : 0.72;
+      const smoothed = smoothCorners(corners, previousCorners, alpha);
+      if (previousCorners) {
+        const displacements = smoothed.map((point, index) => {
+          const dx = (point.x - previousCorners[index].x) * width;
+          const dy = (point.y - previousCorners[index].y) * height;
+          return Math.hypot(dx, dy);
+        });
+        motionPx = displacements.reduce((total, value) => total + value, 0) / 4;
+      }
+      corners = smoothed;
+      previousCorners = corners;
+      mode = "locked";
+    }
+    if (message.decode && corners) {
+      const warpStarted = performance.now();
+      wideFrame = bitmapToGray(cv, bitmap, warpWidth);
+      warped = warpGray(cv, wideFrame.gray, wideFrame.width, wideFrame.height, corners, warpWidth);
+      timing.warp = performance.now() - warpStarted;
+    }
+    const sharpness = warpQuality(warped);
+    if (previousGray) previousGray.delete();
+    previousGray = detectFrame.gray.clone();
+    frameIndex += 1;
+    const frameTiming = recordTiming(started);
+    return {
+      id: message.id,
+      type: "frame",
+      corners,
+      status: corners ? "locked" : "searching",
+      mode,
+      fps: frameTiming.fps,
+      processingMs: frameTiming.processingMs,
+      warped,
+      timing,
+      quality: {
+        sharpness: sharpness.sharpness,
+        glare: sharpness.glare,
+        motionPx: Math.round(motionPx * 10) / 10,
+        motion: Math.min(1, motionPx / Math.max(1, Math.min(detectFrame.width, detectFrame.height))),
+        coverage: corners ? polygonArea(corners) : 0,
+      },
+    };
+  } finally {
+    bitmap.close();
+    if (detectFrame) detectFrame.gray.delete();
+    if (wideFrame) wideFrame.gray.delete();
+  }
+}
+
 async function handleDetectImage(message) {
   const cv = await ready();
   const bitmap = message.bitmap;
@@ -665,6 +803,16 @@ async function handleWarp(message) {
     rgba.delete();
   }
 }
+async function handleInfo(message) {
+  const cv = await ready();
+  const info = typeof cv.getBuildInformation === "function" ? cv.getBuildInformation() : "";
+  const lines = info
+    .split(String.fromCharCode(10))
+    .map((line) => line.trim())
+    .filter((line) => /SIMD|threads|WASM|CPU|Parallel/i.test(line));
+  return { id: message.id, type: "info", lines };
+}
+
 async function handleReset(message) {
   if (previousGray) previousGray.delete();
   previousGray = null;
@@ -680,9 +828,11 @@ self.onmessage = (event) => {
   queue = queue
     .then(async () => {
       if (message.type === "detect") return handleDetect(message);
+      if (message.type === "frame") return handleFrame(message);
       if (message.type === "detect-image") return handleDetectImage(message);
       if (message.type === "warp") return handleWarp(message);
       if (message.type === "reset") return handleReset(message);
+      if (message.type === "info") return handleInfo(message);
       throw new Error(`Unknown OpenCV worker message: ${message.type}`);
     })
     .then((response) => {

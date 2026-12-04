@@ -5,7 +5,7 @@
   "description": "Sukrify — private blood glucose tracking for people with diabetes.",
   "scripts": {
     "dev": "cross-env NODE_ENV=development tsx server.ts",
-    "build": "node scripts/build-brand-assets.mjs && prisma generate && node scripts/copy-opencv.mjs && node scripts/build-ocr-workers.mjs && next build && npm run build:server && npm run build:pwa && node scripts/build-security-txt.mjs",
+    "build": "node scripts/build-brand-assets.mjs && prisma generate && node scripts/copy-opencv.mjs && node scripts/copy-ort.mjs && node scripts/build-ocr-workers.mjs && next build && npm run build:server && npm run build:pwa && node scripts/build-security-txt.mjs",
     "start": "cross-env NODE_ENV=production node dist-server/server.cjs",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -17,7 +17,7 @@
     "assets:tesseract": "node scripts/copy-tesseract.mjs",
     "build:server": "node scripts/build-server.mjs",
     "build:pwa": "node scripts/build-sw.mjs",
-    "predev": "node scripts/copy-opencv.mjs && node scripts/build-ocr-workers.mjs",
+    "predev": "node scripts/copy-opencv.mjs && node scripts/build-ocr-workers.mjs && node scripts/copy-ort.mjs",
     "assets:opencv": "node scripts/copy-opencv.mjs",
     "build:ocr": "node scripts/build-ocr-workers.mjs",
     "ocr:accuracy": "node scripts/ocr-accuracy.mjs",
@@ -26,7 +26,8 @@
     "brand:assets": "node scripts/build-brand-assets.mjs",
     "test:e2e": "playwright test",
     "e2e:serve": "node scripts/e2e-server.mjs",
-    "ocr:live-shake": "tsx scripts/ocr-live-shake.ts"
+    "ocr:live-shake": "tsx scripts/ocr-live-shake.ts",
+    "assets:ort": "node scripts/copy-ort.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
@@ -49,6 +50,7 @@
     "dotenv": "17.2.3",
     "framer-motion": "14.14.0",
     "geoip-lite": "1.4.10",
+    "good.db": "^2.5.0",
     "jose": "6.2.19",
     "lucide-react": "0.468.0",
     "nanoid": "5.1.6",
@@ -56,6 +58,8 @@
     "next-auth": "5.0.0-beta.32",
     "next-intl": "4.16.2",
     "next-themes": "0.4.6",
+    "onnxruntime-node": "^1.22.0",
+    "onnxruntime-web": "^1.22.0",
     "qrcode": "1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -71,6 +75,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/geoip-lite": "^1.4.4",
     "@types/node": "24.10.4",
     "@types/qrcode": "1.5.6",

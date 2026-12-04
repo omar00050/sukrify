@@ -6,6 +6,7 @@ import {
   type MeterDateParts,
   type MeterTimeParts,
 } from "@/lib/ocr/meter-parser";
+import { extractCellImage, type ValueDigitCell } from "@/lib/ocr/digit-model/shared";
 
 export interface GrayFrame {
   width: number;
@@ -75,6 +76,7 @@ export interface SevenSegmentResult {
   meridiem: "AM" | "PM" | null;
   confidence: number;
   digitLayout: SevenSegmentDigitLayout;
+  valueCells: ValueDigitCell[];
   debug: SevenSegmentDebug;
 }
 
@@ -970,6 +972,7 @@ export function decodeSevenSegment(
     meridiem: null,
     confidence: 0,
     digitLayout: { value: [], date: [], time: [], meridiem: null },
+    valueCells: [],
     debug: emptyDebug,
   };
   if (width < 40 || height < 30 || data.length < width * height) return empty;
@@ -1169,6 +1172,12 @@ export function decodeSevenSegment(
       time: layoutEntries(supplementary.timeDigits, width),
       meridiem,
     },
+    valueCells: valueDigits.map((digit) => ({
+      char: digit.char,
+      confidence: digit.confidence,
+      x: (digit.box.x + digit.box.width / 2) / width,
+      image: extractCellImage(gray, width, height, digit.box),
+    })),
     debug: {
       binary: { width, height, data: binary },
       boxes: debugBoxes,

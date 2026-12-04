@@ -6,7 +6,28 @@ const CACHEABLE_NAVIGATIONS = new Set(__sukrify_CACHEABLE_NAVIGATIONS__);
 const STATIC_CACHE = `sukrify-static-${VERSION}`;
 const PAGE_CACHE = `sukrify-pages-${VERSION}`;
 const OCR_CACHE = `sukrify-ocr-${VERSION}`;
+const MODEL_CACHE_PREFIX = "sukrify-model-";
 const OFFLINE_URL = "/offline.html";
+
+// The active model version comes from /models/models.json; model files are cached
+// under a version key so rolling back simply leaves the old cache untouched.
+let activeModelVersion = null;
+async function getActiveModelVersion() {
+  if (activeModelVersion) return activeModelVersion;
+  try {
+    const response = await fetch(
+      new Request("/models/models.json", { cache: "no-store", credentials: "omit" }),
+    );
+    if (!response.ok) return null;
+    const manifest = await response.json();
+    if (typeof manifest.active === "string" && manifest.active) {
+      activeModelVersion = manifest.active;
+    }
+  } catch {
+    return null;
+  }
+  return activeModelVersion;
+}
 const APP_SHELL_URL = "/dashboard";
 
 self.addEventListener("install", (event) => {
@@ -54,6 +75,13 @@ self.addEventListener("activate", (event) => {
           )
           .map((key) => caches.delete(key)),
       );
+      const activeModel = await getActiveModelVersion();
+      if (activeModel) {
+        const staleModelCaches = (await caches.keys()).filter(
+          (key) => key.startsWith(MODEL_CACHE_PREFIX) && key !== `${MODEL_CACHE_PREFIX}${activeModel}`,
+        );
+        await Promise.all(staleModelCaches.map((key) => caches.delete(key)));
+      }
       await self.clients.claim();
     })(),
   );
@@ -131,7 +159,8 @@ function isRuntimeOcrAsset(url) {
     url.pathname.startsWith("/opencv/") ||
     url.pathname.startsWith("/ocr/") ||
     url.pathname.startsWith("/tesseract/") ||
-    url.pathname.startsWith("/traineddata/")
+    url.pathname.startsWith("/traineddata/") ||
+    url.pathname.startsWith("/onnx/")
   );
 }
 
@@ -198,6 +227,31 @@ self.addEventListener("fetch", (event) => {
               { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
             );
           }
+        }
+      })(),
+    );
+    return;
+  }
+
+  if (url.pathname === "/models/models.json") return;
+  if (url.pathname.startsWith("/models/")) {
+    event.respondWith(
+      (async () => {
+        const version = await getActiveModelVersion();
+        if (!version) return fetch(request);
+        const cache = await caches.open(`${MODEL_CACHE_PREFIX}${version}`);
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        try {
+          const response = await fetch(request);
+          if (response.ok && response.type === "basic") {
+            await cache.put(request, response.clone());
+          }
+          return response;
+        } catch {
+          return (
+            (await cache.match(request)) || new Response("", { status: 504, statusText: "Offline" })
+          );
         }
       })(),
     );

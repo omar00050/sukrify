@@ -9,6 +9,13 @@ export interface LcdFrameQuality {
   coverage: number;
 }
 
+export interface LcdFrameTiming {
+  draw: number;
+  detect: number;
+  track: number;
+  warp: number;
+}
+
 export interface LcdTrackResult {
   corners: Quad | null;
   status: "locked" | "searching";
@@ -17,6 +24,7 @@ export interface LcdTrackResult {
   processingMs: number;
   warped: { buffer: ArrayBuffer; width: number; height: number } | null;
   quality: LcdFrameQuality;
+  timing?: LcdFrameTiming;
 }
 
 export interface LcdWarpResult {
@@ -90,6 +98,22 @@ export class LcdWorkerClient {
       });
       worker.postMessage({ ...message, id }, transfer);
     });
+  }
+
+  detectBitmap(
+    bitmap: ImageBitmap,
+    options: { decode: boolean; detectWidth?: number; warpWidth?: number },
+  ): Promise<LcdTrackResult> {
+    return this.request<LcdTrackResult>(
+      {
+        type: "frame",
+        bitmap,
+        decode: options.decode,
+        detectWidth: options.detectWidth,
+        warpWidth: options.warpWidth,
+      },
+      [bitmap],
+    );
   }
 
   detectFrame(image: ImageData, warp: boolean): Promise<LcdTrackResult> {

@@ -21,6 +21,7 @@ import { findDuplicateKind, toDisplayGlucose } from "@/lib/glucose";
 import { toDateTimeLocalValue } from "@/lib/dates";
 import { getReadingExtractor, prepareOcr } from "@/lib/ocr";
 import { copyPhotoFile, type CopiedPhoto } from "@/lib/ocr/image-input";
+import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
 import { requestServerDecode } from "@/lib/ocr/server-decode";
 import type { ReadingExtraction } from "@/lib/ocr/types";
 import type { OcrWarning } from "@/lib/ocr/types";
@@ -69,6 +70,7 @@ interface PhotoJob {
   ocrBlob?: Blob;
   fullBlob?: Blob;
   device?: AiDeviceHint;
+  classifier?: DigitModelStatus;
 }
 
 function extractionNeedsAi(extraction: ReadingExtraction): boolean {
@@ -143,6 +145,20 @@ export function BatchWorkspace({
   const paidRunningRef = useRef(false);
   const aiAbortRef = useRef<AbortController | null>(null);
   const aiTipShownRef = useRef(new Set<string>());
+  const [sampleSharing, setSampleSharing] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/ocr/samples")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { enabled?: boolean } | null) => {
+        if (active && payload?.enabled) setSampleSharing(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -297,6 +313,7 @@ export function BatchWorkspace({
             blob: job.blob,
             mode: "free",
             device: job.device,
+            classifier: job.classifier,
             signal: aiAbortRef.current?.signal,
           });
           if (mountedRef.current) {
@@ -323,9 +340,14 @@ export function BatchWorkspace({
     }
   }
 
-  function enqueueFreeAi(id: string, blob: Blob, device?: AiDeviceHint) {
+  function enqueueFreeAi(
+    id: string,
+    blob: Blob,
+    device?: AiDeviceHint,
+    classifier?: DigitModelStatus,
+  ) {
     if (typeof navigator === "undefined" || !navigator.onLine) return;
-    aiQueueRef.current.push({ id, blob, device });
+    aiQueueRef.current.push({ id, blob, device, classifier });
     void pumpFreeAi();
   }
 
@@ -658,12 +680,22 @@ export function BatchWorkspace({
           bestTimeConfidence >= 0.45 &&
           (Boolean(meridiem) || (Boolean(measuredAtLocal) && !meridiemRequired));
         const needsAiAfter = !valueOk || !dateOk || !timeOk;
+        const classifierStatus: DigitModelStatus =
+          engine === "server"
+            ? (serverReading?.classifier?.status ?? extraction?.classifier?.status ?? "skipped")
+            : (extraction?.classifier?.status ?? serverReading?.classifier?.status ?? "skipped");
+        recordOcrDiagnostic({
+          stage: "seven-segment",
+          message: `digit model ${classifierStatus}`,
+          meta: { method: engine ?? "rule" },
+        });
         const patch: Partial<BatchDraft> = {
           ocrStatus: "ready",
           confidence,
           warnings: [...warnings],
           debug: extraction?.debug,
           engine,
+          classifier: classifierStatus,
           dateAssumedYear,
           value,
           special,
@@ -691,7 +723,7 @@ export function BatchWorkspace({
                   confidence: Math.round(bestValueConfidence * 100),
                 }
               : undefined;
-          enqueueFreeAi(job.id, job.blob, deviceHint);
+          enqueueFreeAi(job.id, job.blob, deviceHint, classifierStatus);
         }
       }
     } finally {
@@ -906,6 +938,48 @@ export function BatchWorkspace({
     (duplicate) => duplicate.kind === "exact",
   ).length;
 
+  function sampleLabels(draft: BatchDraft): Record<string, unknown> {
+    const mg = draftMgValue(draft, unit);
+    const match = draft.measuredAt.match(/^(d{4})-(d{2})-(d{2})T(d{2}):(d{2})/);
+    let date: string | null = null;
+    let time: string | null = null;
+    let ampm: "AM" | "PM" | null = null;
+    if (match) {
+      date = `${match[2]}-${match[3]}`;
+      const hour24 = Number(match[4]);
+      ampm = draft.meridiem ?? (hour24 >= 12 ? "PM" : "AM");
+      time = `${hour24 % 12 || 12}:${match[5]}`;
+    }
+    const source = draft.aiAssisted
+      ? "ai"
+      : draft.engine === "server"
+        ? "server"
+        : draft.classifier === "agree"
+          ? "classifier"
+          : "rule";
+    return {
+      value: draft.special ?? (mg != null ? String(mg) : null),
+      date,
+      time,
+      ampm,
+      source,
+      corrected: draft.editedValue || draft.editedDate,
+    };
+  }
+
+  async function uploadSamples(items: Array<{ draft: BatchDraft; blob: Blob }>) {
+    for (const { draft, blob } of items.slice(0, 12)) {
+      try {
+        const form = new FormData();
+        form.append("image", new File([blob], "crop.jpg", { type: blob.type || "image/jpeg" }));
+        form.append("labels", JSON.stringify(sampleLabels(draft)));
+        await fetch("/api/ocr/samples", { method: "POST", body: form });
+      } catch {
+        // Opt-in training samples are best-effort; never block saving.
+      }
+    }
+  }
+
   async function saveAll() {
     if (processingCount > 0) {
       toast.info(t("waitForOcr"));
@@ -941,8 +1015,15 @@ export function BatchWorkspace({
     setSaving(true);
     try {
       const inputs = saveRows.map((draft) => draftToReadingInput(draft, unit, timeZone));
+      const samples = sampleSharing
+        ? saveRows
+            .filter((draft) => draft.source !== "manual" && (draft.value || draft.special))
+            .map((draft) => ({ draft, blob: ocrBlobsRef.current.get(draft.id) }))
+            .filter((entry): entry is { draft: BatchDraft; blob: Blob } => Boolean(entry.blob))
+        : [];
       const created = await repository.createReadings(patient.id, inputs);
       if (!mountedRef.current) return;
+      if (samples.length > 0) void uploadSamples(samples);
       setSummary({ saved: created.length, skipped: drafts.length - created.length });
       setDrafts([]);
       setAttemptedSave(false);
