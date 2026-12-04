@@ -6,6 +6,7 @@ export type AiProviderName = "openrouter" | "gemini" | "opencode";
 
 interface CoolingEntry {
   resetAt: number;
+  reason?: string;
 }
 
 const cooldowns = new Map<string, CoolingEntry>();
@@ -89,7 +90,10 @@ export async function markKeyLimited({
   reason: AiFailureReason | string;
   resetAt: Date;
 }) {
-  cooldowns.set(stateKey(provider, model, keyIndex), { resetAt: resetAt.getTime() });
+  cooldowns.set(stateKey(provider, model, keyIndex), {
+    resetAt: resetAt.getTime(),
+    reason: String(reason),
+  });
   if (reason === "daily_limit") {
     dailyLimits.set(dailyKey(provider, keyIndex), resetAt.getTime());
   }
@@ -187,6 +191,22 @@ export async function markKeyFailure({
         failureCount: { increment: 1 },
       },
     });
+  } catch {
+    // best-effort
+  }
+}
+
+// Clears cooldowns (memory + DB) created by a specific failure reason, e.g.
+// the HTTP 400 "user location" responses Gemini returned before the IPv4
+// transport fix. These failures were per-server-network, not per-key.
+export async function clearProviderCooldowns(provider: string, reason: string) {
+  const prefix = `${provider}\u0000`;
+  for (const [key, entry] of cooldowns) {
+    if (key.startsWith(prefix) && entry.reason === reason) cooldowns.delete(key);
+  }
+  if (!persistenceEnabled) return;
+  try {
+    await prisma.providerKeyState.deleteMany({ where: { provider, reason } });
   } catch {
     // best-effort
   }

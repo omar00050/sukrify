@@ -31,6 +31,7 @@ export type AiFailureReason =
   | "policy"
   | "daily_limit"
   | "http_error"
+  | "region_unavailable"
   | "invalid_json"
   | "invalid_answer"
   | "no_value"

@@ -307,7 +307,9 @@ export async function collectFreeReading({
       notice: result.notice,
       skipped:
         !result.reading && attempts.length === startCount && result.error !== "cancelled"
-          ? "cooldown"
+          ? result.error === "region_unavailable"
+            ? "region_unavailable"
+            : "cooldown"
           : undefined,
     };
   };

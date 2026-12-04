@@ -17,6 +17,7 @@ const nextConfig: NextConfig = {
     "onnxruntime-node",
     "good.db",
     "better-sqlite3",
+    "undici",
   ],
   async headers() {
     return [

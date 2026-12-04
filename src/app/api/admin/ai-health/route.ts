@@ -3,6 +3,16 @@ import { isAdminEmail } from "@/lib/admin";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/db";
 import { ApiError, handleApiError } from "@/lib/api";
+import { providerErrorMessage } from "@/lib/ocr/ai/gemini";
+import { geminiFetch } from "@/lib/ocr/ai/gemini-transport";
+import {
+  GEMINI_REGION_LABEL,
+  geminiRegionProviderMessage,
+  isGeminiRegionBlocked,
+  isGeminiRegionError,
+  markGeminiRegionBlocked,
+} from "@/lib/ocr/ai/gemini-region";
+import { clearProviderCooldowns } from "@/lib/ocr/ai/provider-key-state";
 
 export const runtime = "nodejs";
 
@@ -26,6 +36,22 @@ interface HealthResult {
   cooldownRemainingMs: number;
   reason: string | null;
   error: string | null;
+  errorMessage: string | null;
+}
+
+const MAX_ERROR_MESSAGE = 4_000;
+
+// Admin-facing: show what the provider actually said, but never the key.
+function redactKey(text: string, key: string): string {
+  const trimmed = key.trim();
+  return trimmed ? text.split(trimmed).join("[redacted]") : text;
+}
+
+function limitMessage(text: string | null): string | null {
+  if (!text) return null;
+  const single = text.replace(/\s+/g, " ").trim();
+  if (!single) return null;
+  return single.length > MAX_ERROR_MESSAGE ? `${single.slice(0, MAX_ERROR_MESSAGE)}…` : single;
 }
 
 export async function POST() {
@@ -95,27 +121,76 @@ export async function POST() {
             status: null,
             latencyMs: 0,
             error: "missing_key",
+            errorMessage: null,
+          };
+        }
+        // Known region block: no request at all until the hourly re-check.
+        if (target.provider === "gemini" && isGeminiRegionBlocked()) {
+          const stored = geminiRegionProviderMessage();
+          return {
+            ...base,
+            reachable: false,
+            status: null,
+            latencyMs: 0,
+            error: "region_unavailable",
+            errorMessage: limitMessage(
+              [GEMINI_REGION_LABEL, stored].filter(Boolean).join(" · "),
+            ),
           };
         }
         const started = Date.now();
         try {
-          const response = await fetch(target.url, {
-            method: "GET",
-            headers: {
-              ...target.headers,
-              ...(target.provider === "gemini"
-                ? {}
-                : { Authorization: `Bearer ${target.key}` }),
-            },
-            signal: AbortSignal.timeout(6_000),
-            cache: "no-store",
-          });
+          const response =
+            target.provider === "gemini"
+              ? await geminiFetch(target.url, {
+                  method: "GET",
+                  headers: target.headers,
+                  signal: AbortSignal.timeout(6_000),
+                })
+              : await fetch(target.url, {
+                  method: "GET",
+                  headers: {
+                    ...target.headers,
+                    Authorization: `Bearer ${target.key}`,
+                  },
+                  signal: AbortSignal.timeout(6_000),
+                  cache: "no-store",
+                });
+          const latencyMs = Date.now() - started;
+          if (response.ok) {
+            return {
+              ...base,
+              reachable: true,
+              status: response.status,
+              latencyMs,
+              error: null,
+              errorMessage: null,
+            };
+          }
+          const body = await response.text().catch(() => "");
+          const message = limitMessage(redactKey(providerErrorMessage(body), target.key));
+          if (target.provider === "gemini" && isGeminiRegionError(response.status, body)) {
+            markGeminiRegionBlocked(message ?? body);
+            // Those 400s must not leave the keys in a normal cooldown.
+            await clearProviderCooldowns("gemini", "http_error");
+            return {
+              ...base,
+              reachable: false,
+              status: response.status,
+              latencyMs,
+              error: "region_unavailable",
+              errorMessage: limitMessage(
+                [GEMINI_REGION_LABEL, message].filter(Boolean).join(" · "),
+              ),
+            };
+          }
           return {
             ...base,
-            reachable: response.ok,
+            reachable: false,
             status: response.status,
-            latencyMs: Date.now() - started,
-            error: response.ok ? null : "http_error",
+            latencyMs,
+            error: "http_error",
+            errorMessage: message,
           };
         } catch (error) {
           const timedOut = error instanceof Error && error.name === "TimeoutError";
@@ -125,6 +200,7 @@ export async function POST() {
             status: null,
             latencyMs: Date.now() - started,
             error: timedOut ? "timeout" : "network",
+            errorMessage: null,
           };
         }
       }),

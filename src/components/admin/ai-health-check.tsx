@@ -16,6 +16,7 @@ interface HealthResult {
   cooldownRemainingMs: number;
   reason: string | null;
   error: string | null;
+  errorMessage: string | null;
 }
 
 function formatCooldown(ms: number): string {
@@ -89,10 +90,19 @@ export function AiHealthCheck() {
                     {result.reachable ? (
                       <span className="text-status-inRange">{result.status ?? 200}</span>
                     ) : (
-                      <span className="text-destructive">
+                      <span className={result.error === "region_unavailable" ? "text-status-high" : "text-destructive"}>
                         {result.error ?? result.status ?? "error"}
                       </span>
                     )}
+                    {result.errorMessage ? (
+                      <p
+                        dir="ltr"
+                        className="mt-0.5 max-w-[360px] whitespace-pre-wrap break-words text-[9px] leading-4 text-muted-foreground"
+                        title={result.errorMessage}
+                      >
+                        {result.errorMessage}
+                      </p>
+                    ) : null}
                   </td>
                   <td className="numeric px-2 py-1.5 text-end">
                     {result.present ? `${result.latencyMs} ms` : "-"}

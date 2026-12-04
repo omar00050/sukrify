@@ -1,6 +1,15 @@
 import { buildOcrPrompt } from "@/lib/ocr/ai/prompt";
 import { validateAiAnswer } from "@/lib/ocr/ai/validate";
+import { geminiFetch } from "@/lib/ocr/ai/gemini-transport";
 import {
+  clearGeminiRegionBlock,
+  geminiRegionNotice,
+  isGeminiRegionBlocked,
+  isGeminiRegionError,
+  markGeminiRegionBlocked,
+} from "@/lib/ocr/ai/gemini-region";
+import {
+  clearProviderCooldowns,
   isKeyAuthInvalid,
   isKeyCooling,
   markKeyAuthInvalid,
@@ -16,6 +25,18 @@ export const GEMINI_MODELS = ["gemini-3.1-flash-lite"];
 const MODELS = GEMINI_MODELS;
 const TIMEOUT_MS = 15_000;
 const FAILURE_COOLDOWN_MS = 10 * 60_000;
+
+export function providerErrorMessage(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } };
+    if (typeof parsed?.error?.message === "string" && parsed.error.message.trim()) {
+      return parsed.error.message.trim();
+    }
+  } catch {
+    // Fall through to the raw body.
+  }
+  return body.trim();
+}
 
 function base64FromDataUrl(dataUrl: string): { mime: string; data: string } | null {
   const match = dataUrl.match(/^data:(image\/[a-z+]+);base64,(.+)$/i);
@@ -84,6 +105,17 @@ export async function tryGemini({
   const models = onlyModels?.length ? MODELS.filter((model) => onlyModels.includes(model)) : MODELS;
   if (models.length === 0) return { reading: null, error: "no_models", attempts };
 
+  // The whole server network (IPv6 egress) is rejected for this key's region:
+  // skip with zero requests and re-check at most once an hour.
+  if (isGeminiRegionBlocked()) {
+    return {
+      reading: null,
+      error: "region_unavailable",
+      attempts,
+      notice: geminiRegionNotice(),
+    };
+  }
+
   let lastError: AiFailureReason = "unavailable";
   let sawAuth = false;
   let sawDaily = false;
@@ -105,7 +137,7 @@ export async function tryGemini({
       }
       const started = Date.now();
       try {
-        const response = await fetch(
+        const response = await geminiFetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
           {
             method: "POST",
@@ -136,6 +168,29 @@ export async function tryGemini({
         const latencyMs = Date.now() - started;
         if (!response.ok) {
           const body = await response.text().catch(() => "");
+          if (isGeminiRegionError(response.status, body)) {
+            // Per-server-network reject, not a key problem: remember it, drop
+            // the 400-driven key cooldowns and stop issuing requests.
+            markGeminiRegionBlocked(providerErrorMessage(body));
+            await clearProviderCooldowns("gemini", "http_error");
+            const attempt: AiAttempt = {
+              provider: "gemini",
+              model,
+              keyIndex,
+              latencyMs,
+              success: false,
+              reason: "region_unavailable",
+              status: response.status,
+            };
+            attempts.push(attempt);
+            await onAttempt?.(attempt);
+            return {
+              reading: null,
+              error: "region_unavailable",
+              attempts,
+              notice: geminiRegionNotice(),
+            };
+          }
           const authLike =
             response.status === 401 ||
             response.status === 403 ||
@@ -204,6 +259,7 @@ export async function tryGemini({
           continue;
         }
         await markKeySuccess({ provider: "gemini", model, keyIndex });
+        clearGeminiRegionBlock();
         const attempt: AiAttempt = { provider: "gemini", model, keyIndex, latencyMs, success: true };
         attempts.push(attempt);
         await onAttempt?.(attempt);
