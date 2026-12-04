@@ -1,0 +1,12 @@
+# Python environment and caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Training outputs (models, checkpoints, metrics)
+output/
+
+# Local caches and generated arrays
+data/
+cache/
