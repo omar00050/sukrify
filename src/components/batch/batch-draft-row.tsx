@@ -340,6 +340,21 @@ export function BatchDraftRow({
             </div>
           ) : (
             <>
+              {draft.ocrStatus === "error" ? (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-destructive/25 bg-destructive/[0.05] px-2.5 py-2">
+                  <p className="text-[10px] leading-4 text-destructive">{t("ocrFailed")}</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onRetry}
+                    className="h-7 shrink-0 gap-1 px-2 text-[9px]"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {t("ocrRetry")}
+                  </Button>
+                </div>
+              ) : null}
               <div className="mt-3 grid gap-2 sm:grid-cols-[0.85fr_1.2fr_1fr]">
                 <div className="space-y-1">
                   <Label htmlFor={`draft-value-${draft.id}`} className="text-[10px] text-muted-foreground">
@@ -541,10 +556,6 @@ export function BatchDraftRow({
 
               {shouldShowIssue && issueText && !isProcessing ? (
                 <p className="mt-2 text-[10px] font-medium text-destructive">{issueText}</p>
-              ) : null}
-
-              {draft.ocrStatus === "error" ? (
-                <p className="mt-2 text-[10px] leading-4 text-status-high">{t("ocrFailed")}</p>
               ) : null}
 
               {(dateMissing || timeMissing) && draft.source !== "manual" ? (

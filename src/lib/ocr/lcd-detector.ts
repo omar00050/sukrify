@@ -79,6 +79,16 @@ export class LcdWorkerClient {
     return worker;
   }
 
+  private resetWorker(reason: string) {
+    this.worker?.terminate();
+    this.worker = null;
+    for (const request of this.pending.values()) {
+      window.clearTimeout(request.timer);
+      request.reject(new Error(reason));
+    }
+    this.pending.clear();
+  }
+
   private request<T>(
     message: Record<string, unknown>,
     transfer: Transferable[],
@@ -88,8 +98,12 @@ export class LcdWorkerClient {
     const id = ++this.requestId;
     return new Promise<T>((resolve, reject) => {
       const timer = window.setTimeout(() => {
+        if (!this.pending.has(id)) return;
         this.pending.delete(id);
         reject(new Error("OpenCV worker timed out"));
+        // Restart the worker so one wedged frame cannot stall the live loop.
+        recordOcrDiagnostic({ stage: "opencv", message: "worker timed out; restarting" });
+        this.resetWorker("OpenCV worker reset after timeout");
       }, timeoutMs);
       this.pending.set(id, {
         resolve: resolve as (value: unknown) => void,
@@ -158,12 +172,6 @@ export class LcdWorkerClient {
   }
 
   dispose() {
-    this.worker?.terminate();
-    this.worker = null;
-    for (const request of this.pending.values()) {
-      window.clearTimeout(request.timer);
-      request.reject(new Error("OpenCV worker disposed"));
-    }
-    this.pending.clear();
+    this.resetWorker("OpenCV worker disposed");
   }
 }

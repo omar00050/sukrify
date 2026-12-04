@@ -18,6 +18,9 @@ const MAX_CROP_SIDE = 900;
 const MAX_FULL_SIDE = 1280;
 // The decode route accepts <= 400 KB decoded images; stay safely below it.
 const MAX_DIRECT_BYTES = 380 * 1024;
+// Covers image preparation AND the request; a stalled decoder can never leak
+// past this deadline and strand the caller.
+const DEFAULT_TIMEOUT_MS = 9_000;
 
 function blobToDataUrl(blob: Blob): Promise<string | null> {
   return new Promise((resolve) => {
@@ -69,29 +72,46 @@ async function prepareImage(blob: Blob, maxSide: number): Promise<string> {
   }
 }
 
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 export async function requestServerDecode({
   blob,
   mode,
   dateFormat,
   signal,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 }: {
   blob: Blob;
   mode: "crop" | "full";
   dateFormat: "MD" | "DM";
   signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<ServerDecodeResponse> {
-  let image: string;
-  try {
-    image = await prepareImage(blob, mode === "crop" ? MAX_CROP_SIDE : MAX_FULL_SIDE);
-  } catch {
-    return { reading: null, error: "image" };
-  }
-
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 8_000);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   const abort = () => controller.abort();
   signal?.addEventListener("abort", abort, { once: true });
   try {
+    const image = await raceAbort(
+      prepareImage(blob, mode === "crop" ? MAX_CROP_SIDE : MAX_FULL_SIDE),
+      controller.signal,
+    );
     const response = await fetch("/api/ocr/decode", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -107,7 +127,7 @@ export async function requestServerDecode({
     const payload = (await response.json()) as { reading?: ServerDecodeReading | null };
     return { reading: payload.reading ?? null };
   } catch {
-    return { reading: null, error: "network" };
+    return { reading: null, error: controller.signal.aborted ? "network" : "image" };
   } finally {
     window.clearTimeout(timer);
     signal?.removeEventListener("abort", abort);

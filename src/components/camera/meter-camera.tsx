@@ -100,6 +100,14 @@ interface CapturePayload {
   quality: { sharpness: number; glare: number };
 }
 
+function quadsDiffer(previous: Quad | null, next: Quad): boolean {
+  if (!previous) return true;
+  return previous.some((point, index) => {
+    const other = next[index]!;
+    return Math.abs(point.x - other.x) > 0.002 || Math.abs(point.y - other.y) > 0.002;
+  });
+}
+
 function prefersHighResolution(): boolean {
   if (typeof navigator === "undefined") return false;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
@@ -275,6 +283,22 @@ export function MeterCamera({
   useEffect(() => {
     manualOverrideRef.current = manualOverride;
   }, [manualOverride]);
+
+  const [tabVisible, setTabVisible] = useState(true);
+
+  useEffect(() => {
+    // Pause the frame loop (and camera frames) while the tab is hidden; the
+    // loop effect below restarts it automatically when the tab is visible.
+    const sync = () => {
+      const visible = document.visibilityState !== "hidden";
+      setTabVisible(visible);
+      const track = streamRef.current?.getVideoTracks()[0];
+      if (track) track.enabled = visible;
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, []);
 
   useEffect(() => {
     setAutoDetect(loadAutoDetectPreference(true));
@@ -891,7 +915,7 @@ export function MeterCamera({
   }
 
   useEffect(() => {
-    if (status !== "ready" || !autoDetect || autoPaused) return;
+    if (status !== "ready" || !autoDetect || autoPaused || !tabVisible) return;
     let cancelled = false;
     let inFlight = false;
     let decoding = false;
@@ -1153,8 +1177,11 @@ export function MeterCamera({
             }
             lostTrackingAtRef.current = null;
           }
+          const previousQuad = detectedQuadRef.current;
           detectedQuadRef.current = result.corners;
-          setDetectedQuad(result.corners);
+          // Re-rendering the overlay on every frame (30-60 fps) is pure
+          // overhead; only push a new quad when it actually moved.
+          if (quadsDiffer(previousQuad, result.corners)) setDetectedQuad(result.corners);
           setTrackingStatus("locked");
         } else {
           if (lostTrackingAtRef.current === null) lostTrackingAtRef.current = performance.now();
@@ -1281,7 +1308,7 @@ export function MeterCamera({
     };
     // Detector loop restarts on camera/auto-detect state changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, cameraId, autoDetect, autoPaused, detectorReloadKey]);
+  }, [status, cameraId, autoDetect, autoPaused, tabVisible, detectorReloadKey]);
 
   function beginManualRect(next: NormalizedRect) {
     setCrop(next);
@@ -1348,6 +1375,8 @@ export function MeterCamera({
     setReadingPending(false);
     setCapturing(false);
     stopStream();
+    detectorRef.current?.dispose();
+    detectorRef.current = null;
     setStatus("stopped");
     setLiveReading(null);
     setTrackingStatus("idle");

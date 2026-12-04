@@ -6,7 +6,8 @@ export type OcrDiagnosticStage =
   | "crop"
   | "server"
   | "ai"
-  | "camera";
+  | "camera"
+  | "deadline";
 
 export interface OcrDiagnosticEvent {
   id: number;

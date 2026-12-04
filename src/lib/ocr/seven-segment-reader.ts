@@ -13,6 +13,16 @@ let readyLogged = false;
 let requestId = 0;
 const pending = new Map<number, PendingRequest>();
 
+function resetWorker(reason: string): void {
+  worker?.terminate();
+  worker = null;
+  for (const request of pending.values()) {
+    window.clearTimeout(request.timer);
+    request.reject(new Error(reason));
+  }
+  pending.clear();
+}
+
 function getWorker(): Worker {
   if (worker) return worker;
   worker = new Worker("/ocr/seven-segment.worker.js");
@@ -71,8 +81,16 @@ export async function decodeSevenSegmentFrame(
   const copy = gray.slice();
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
+      if (!pending.has(id)) return;
       pending.delete(id);
       reject(new Error("Seven-segment worker timed out"));
+      // A wedged worker (e.g. a failed wasm compile) would otherwise stall
+      // every later decode until its own timeout. Restart it instead.
+      recordOcrDiagnostic({
+        stage: "seven-segment",
+        message: "worker timed out; restarting",
+      });
+      resetWorker("Seven-segment worker reset after timeout");
     }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
     instance.postMessage(
@@ -91,11 +109,5 @@ export async function warmupSevenSegment() {
 }
 
 export function disposeSevenSegmentWorker() {
-  worker?.terminate();
-  worker = null;
-  for (const request of pending.values()) {
-    window.clearTimeout(request.timer);
-    request.reject(new Error("Seven-segment worker disposed"));
-  }
-  pending.clear();
+  resetWorker("Seven-segment worker disposed");
 }

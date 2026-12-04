@@ -13,6 +13,9 @@ export default defineConfig({
     headless: true,
     colorScheme: "light",
     trace: "retain-on-failure",
+    launchOptions: {
+      args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"],
+    },
   },
   webServer: {
     command: "node scripts/e2e-server.mjs",

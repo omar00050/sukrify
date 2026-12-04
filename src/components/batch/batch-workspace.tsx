@@ -19,7 +19,7 @@ import type { DataRepository } from "@/lib/data/repository";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { findDuplicateKind, toDisplayGlucose } from "@/lib/glucose";
 import { toDateTimeLocalValue } from "@/lib/dates";
-import { getReadingExtractor, prepareOcr } from "@/lib/ocr";
+import { getReadingExtractor } from "@/lib/ocr";
 import { copyPhotoFile, type CopiedPhoto } from "@/lib/ocr/image-input";
 import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
 import { requestServerDecode } from "@/lib/ocr/server-decode";
@@ -69,6 +69,30 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 
 type BatchMode = "camera" | "upload" | "manual";
+
+// Hard ceilings so a row can never stay in "Reading the image…" forever, even
+// when a browser API (image decoder, worker, wasm, network) stalls.
+const ROW_DEADLINE_MS = 22_000;
+const EXTRACTION_RACE_MS = 1_500;
+const SERVER_DECODE_TIMEOUT_MS = 9_000;
+const FREE_AI_TIMEOUT_MS = 20_000;
+const PAID_AI_TIMEOUT_MS = 45_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = window.setTimeout(() => resolve(fallback), ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        window.clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
 
 interface PhotoJob {
   id: string;
@@ -144,6 +168,7 @@ export function BatchWorkspace({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const queueRef = useRef<PhotoJob[]>([]);
   const runningRef = useRef(false);
+  const queueTokenRef = useRef(0);
   const mountedRef = useRef(true);
   const blobsRef = useRef(new Map<string, Blob>());
   const ocrBlobsRef = useRef(new Map<string, Blob>());
@@ -151,6 +176,9 @@ export function BatchWorkspace({
   const imageUrlsRef = useRef(new Set<string>());
   const imageUrlByIdRef = useRef(new Map<string, string>());
   const jobSeqRef = useRef(new Map<string, number>());
+  const rowFinalizedRef = useRef(new Set<string>());
+  const rowPartialRef = useRef(new Map<string, Partial<BatchDraft>>());
+  const lastPersistSignatureRef = useRef("");
   const serverAbortRef = useRef(new Map<string, AbortController>());
   const captureSettledRef = useRef(new Set<string>());
   const captureListenersRef = useRef(new Map<string, Array<() => void>>());
@@ -227,25 +255,33 @@ export function BatchWorkspace({
           if (row.blob) blobsRef.current.set(row.draft.id, row.blob);
           if (row.ocrBlob) ocrBlobsRef.current.set(row.draft.id, row.ocrBlob);
           if (row.fullBlob) fullBlobsRef.current.set(row.draft.id, row.fullBlob);
-          const ocrStatus =
-            row.draft.source === "manual" || row.draft.ocrStatus === "ready"
+          const missingImage = !row.blob && row.draft.source !== "manual";
+          const ocrStatus: BatchDraft["ocrStatus"] = missingImage
+            ? "error"
+            : row.draft.source === "manual" || row.draft.ocrStatus === "ready"
               ? "ready"
               : "queued";
           restored.push({
             ...row.draft,
             imageUrl: url,
             ocrStatus,
+            expanded: missingImage ? true : row.draft.expanded,
             aiStatus: row.draft.aiStatus === "reading" ? "idle" : row.draft.aiStatus,
           });
           if (ocrStatus === "queued") {
             queued.push({
               id: row.draft.id,
-              blob: row.blob ?? new Blob(),
+              blob: row.blob!,
               ocrBlob: row.ocrBlob,
               fullBlob: row.fullBlob,
             });
           }
         }
+        recordOcrDiagnostic({
+          stage: "input",
+          message: "draft rows restored from device storage",
+          meta: { rows: restored.length, requeued: queued.length },
+        });
         if (restored.length > 0) {
           setDrafts((current) => (current.length > 0 ? [...restored, ...current] : restored));
           queueRef.current.push(...queued);
@@ -263,14 +299,31 @@ export function BatchWorkspace({
 
   useEffect(() => {
     if (!draftsRestoredRef.current) return;
+    // Persist only real state changes: queued/processing flips are not worth
+    // rewriting every row's blobs; captures and terminal results are.
+    const signature = JSON.stringify(
+      drafts.map((draft) => {
+        const { imageUrl: _imageUrl, debug: _debug, ocrStatus, aiStatus, ...rest } = draft;
+        return {
+          ...rest,
+          ocrStatus: ocrStatus === "ready" || ocrStatus === "error" ? ocrStatus : "pending",
+          aiStatus: aiStatus === "reading" ? "idle" : aiStatus,
+          imageBytes: blobsRef.current.get(draft.id)?.size ?? 0,
+        };
+      }),
+    );
+    if (signature === lastPersistSignatureRef.current) return;
     const timer = window.setTimeout(() => {
+      lastPersistSignatureRef.current = signature;
       const rows = drafts.flatMap((draft) => {
-        const { imageUrl: _imageUrl, ...rest } = draft;
+        // The debug binary preview is large and only needed for the admin
+        // debug tap; never persist it with the drafts.
+        const { imageUrl: _imageUrl, debug: _debug, ...rest } = draft;
         const blob = blobsRef.current.get(draft.id);
         if (!blob && draft.source !== "manual") return [];
         return [
           {
-            draft: { ...rest, ocrStatus: rest.ocrStatus },
+            draft: rest,
             blob,
             ocrBlob: ocrBlobsRef.current.get(draft.id),
             fullBlob: fullBlobsRef.current.get(draft.id),
@@ -420,6 +473,7 @@ export function BatchWorkspace({
             device: job.device,
             classifier: job.classifier,
             signal: aiAbortRef.current?.signal,
+            timeoutMs: FREE_AI_TIMEOUT_MS,
           });
           if (mountedRef.current) {
             applyAiResponse(job.id, response);
@@ -472,6 +526,7 @@ export function BatchWorkspace({
           blob,
           mode: "paid",
           signal: aiAbortRef.current?.signal,
+          timeoutMs: PAID_AI_TIMEOUT_MS,
         });
         if (!mountedRef.current) return;
         applyAiResponse(id, response);
@@ -569,83 +624,186 @@ export function BatchWorkspace({
     router.push(`/profile/${patient.id}`);
   }
 
+  function provisionalPatch(extraction: ReadingExtraction): Partial<BatchDraft> {
+    const warnings = new Set<OcrWarning>(extraction.warnings);
+    const measuredAtLocal = extraction.measuredAt
+      ? toDateTimeLocalValue(extraction.measuredAt, timeZone)
+      : "";
+    const patch: Partial<BatchDraft> = {
+      value:
+        extraction.value != null && !extraction.special
+          ? String(toDisplayGlucose(extraction.value, unit))
+          : "",
+      special: extraction.special ?? null,
+      confidence: extraction.confidence,
+      warnings: [...warnings],
+      engine: extraction.engine,
+      dateAssumedYear: extraction.dateAssumedYear,
+      meridiemRequired: extraction.measuredAt
+        ? isAmbiguousMeridiem(measuredAtLocal, [...warnings])
+        : false,
+    };
+    if (measuredAtLocal) patch.measuredAt = measuredAtLocal;
+    return patch;
+  }
+
   async function processQueue() {
     if (runningRef.current) return;
     runningRef.current = true;
+    const runToken = ++queueTokenRef.current;
+    const superseded = () => !mountedRef.current || queueTokenRef.current !== runToken;
     try {
       while (mountedRef.current && queueRef.current.length > 0) {
         const job = queueRef.current.shift()!;
-        const version = jobSeqRef.current.get(job.id) ?? 0;
+        if (rowFinalizedRef.current.has(job.id)) continue;
+        const jobVersion = jobSeqRef.current.get(job.id) ?? 0;
         const abort = new AbortController();
         serverAbortRef.current.set(job.id, abort);
-        const stale = () => !mountedRef.current || jobSeqRef.current.get(job.id) !== version;
         const releaseAbort = () => {
           if (serverAbortRef.current.get(job.id) === abort) serverAbortRef.current.delete(job.id);
         };
-        updateDraft(job.id, { ocrStatus: "processing" });
-        let extraction: ReadingExtraction | null = null;
-        const extractionStarted = performance.now();
-        const extractionPromise = getReadingExtractor()
-          .extract({
-            image: job.ocrBlob ?? job.blob,
-            detailImage: job.blob,
-            timeZone,
-            dateFormat: patient.dateFormat,
-          })
-          .catch((error) => {
-            console.warn("[ocr] extraction failed", error);
+        // Normalize a missing sequence entry on BOTH sides. Comparing
+        // `undefined !== 0` used to mark every first-pass job stale, dropping
+        // the row silently while it stayed "processing" forever.
+        const stale = () => (jobSeqRef.current.get(job.id) ?? 0) !== jobVersion;
+        let settled = false;
+        const settle = (patch: Partial<BatchDraft>) => {
+          if (settled) return;
+          settled = true;
+          rowFinalizedRef.current.add(job.id);
+          updateDraft(job.id, patch);
+          releaseAbort();
+          settleCapture(job.id);
+        };
+        const startedAt = performance.now();
+        recordOcrDiagnostic({
+          stage: "input",
+          message: "row processing start",
+          meta: { jobId: job.id },
+        });
+        // Whatever await hangs (image decoder, worker, wasm, network), the row
+        // still ends in a retryable state and the rest of the queue moves on.
+        const watchdog = window.setTimeout(() => {
+          if (!mountedRef.current || settled) return;
+          recordOcrDiagnostic({
+            stage: "deadline",
+            message: "row deadline reached; settling with the best partial result",
+            ms: Math.round(performance.now() - startedAt),
+            meta: { jobId: job.id },
+          });
+          abort.abort();
+          settle({
+            ...rowPartialRef.current.get(job.id),
+            ocrStatus: "error",
+            aiStatus: "idle",
+            expanded: true,
+          });
+          if (queueTokenRef.current === runToken) {
+            // This iteration may still be awaiting a stalled step; invalidate
+            // it and start a fresh queue run for the remaining rows.
+            queueTokenRef.current += 1;
+            runningRef.current = false;
+            if (queueRef.current.length > 0) void processQueue();
+          }
+        }, ROW_DEADLINE_MS + 250);
+        try {
+          updateDraft(job.id, { ocrStatus: "processing" });
+          let extraction: ReadingExtraction | null = null;
+          const extractionStarted = performance.now();
+          recordOcrDiagnostic({
+            stage: "extract",
+            message: "start",
+            meta: { jobId: job.id },
+          });
+          const extractionPromise = getReadingExtractor()
+            .extract({
+              image: job.ocrBlob ?? job.blob,
+              detailImage: job.blob,
+              timeZone,
+              dateFormat: patient.dateFormat,
+            })
+            .catch((error) => {
+              console.warn("[ocr] extraction failed", error);
+              recordOcrDiagnostic({
+                stage: "extract",
+                message: "on-device extraction failed",
+                error: error instanceof Error ? error.message : String(error),
+                meta: { jobId: job.id },
+              });
+              return null;
+            });
+          // Surface whatever the device already read as soon as it resolves,
+          // even if the server fallback later stalls or misses the deadline.
+          void extractionPromise.then((value) => {
+            if (!value || settled || superseded() || stale()) return;
+            const partial = provisionalPatch(value);
+            rowPartialRef.current.set(job.id, partial);
+            updateDraft(job.id, partial);
+          });
+          const first = await Promise.race([
+            extractionPromise.then((value) => ({ done: true as const, value })),
+            new Promise<{ done: false }>((resolve) =>
+              window.setTimeout(() => resolve({ done: false }), EXTRACTION_RACE_MS),
+            ),
+          ]);
+          if (superseded()) return;
+          if (stale()) continue;
+          if (first.done) {
+            extraction = first.value;
             recordOcrDiagnostic({
               stage: "extract",
-              message: "on-device extraction failed",
-              error: error instanceof Error ? error.message : String(error),
+              message: "on-device extraction done",
+              ms: Math.round(performance.now() - extractionStarted),
+              meta: { jobId: job.id, method: extraction?.engine ?? "none" },
             });
-            return null;
-          });
-        const first = await Promise.race([
-          extractionPromise.then((value) => ({ done: true as const, value })),
-          new Promise<{ done: false }>((resolve) =>
-            window.setTimeout(() => resolve({ done: false }), 1500),
-          ),
-        ]);
-        if (first.done) {
-          extraction = first.value;
-          recordOcrDiagnostic({
-            stage: "extract",
-            message: "on-device extraction done",
-            ms: Math.round(performance.now() - extractionStarted),
-            meta: { method: extraction?.engine ?? "none" },
-          });
-        } else {
-          recordOcrDiagnostic({
-            stage: "extract",
-            message: "on-device extraction exceeded 1.5s; server fallback",
-            ms: Math.round(performance.now() - extractionStarted),
-          });
-        }
-        if (!mountedRef.current) return;
-        if (stale()) {
-          releaseAbort();
-          continue;
-        }
+          } else {
+            recordOcrDiagnostic({
+              stage: "extract",
+              message: "on-device extraction exceeded the quick pass; server fallback",
+              ms: Math.round(performance.now() - extractionStarted),
+              meta: { jobId: job.id },
+            });
+          }
         const online = typeof navigator !== "undefined" && navigator.onLine;
         const deviceNeeds = !extraction || extractionNeedsAi(extraction);
         reportOnDeviceResult(patient.id, extraction ? !deviceNeeds : false);
 
         let serverReading: Awaited<ReturnType<typeof requestServerDecode>>["reading"] = null;
         if (deviceNeeds && online) {
+          const stepBudget = () =>
+            Math.max(
+              1_000,
+              Math.min(
+                SERVER_DECODE_TIMEOUT_MS,
+                ROW_DEADLINE_MS - Math.round(performance.now() - startedAt),
+              ),
+            );
           const crop = job.ocrBlob ?? job.blob;
           const serverStarted = performance.now();
-          const cropResult = await requestServerDecode({
-            blob: crop,
-            mode: "crop",
-            dateFormat: patient.dateFormat,
-            signal: abort.signal,
+          recordOcrDiagnostic({
+            stage: "server",
+            message: "crop decode start",
+            meta: { jobId: job.id },
           });
+          const cropResult = await withTimeout(
+            requestServerDecode({
+              blob: crop,
+              mode: "crop",
+              dateFormat: patient.dateFormat,
+              signal: abort.signal,
+              timeoutMs: stepBudget(),
+            }),
+            stepBudget() + 250,
+            { reading: null, error: "network" as const },
+          );
+          if (superseded()) return;
+          if (stale()) continue;
           recordOcrDiagnostic({
             stage: "server",
             message: "crop decode",
             ms: Math.round(performance.now() - serverStarted),
             meta: {
+              jobId: job.id,
               found: Boolean(cropResult.reading),
               method: cropResult.reading?.detection ?? null,
               error: cropResult.error ?? null,
@@ -655,23 +813,40 @@ export function BatchWorkspace({
           const deviceFailedCompletely =
             !extraction ||
             (extraction.value == null && !extraction.special && !extraction.measuredAt);
+          // A transport-level failure will repeat for the full image too; only
+          // retry the full frame when the crop itself could not be prepared.
+          const fullRetryWorthwhile = !cropResult.error || cropResult.error === "image";
           if (
             deviceFailedCompletely &&
+            fullRetryWorthwhile &&
             job.fullBlob &&
             (!serverReading || (serverReading.value == null && !serverReading.special))
           ) {
             const fullStarted = performance.now();
-            const fullResult = await requestServerDecode({
-              blob: job.fullBlob,
-              mode: "full",
-              dateFormat: patient.dateFormat,
-              signal: abort.signal,
+            recordOcrDiagnostic({
+              stage: "server",
+              message: "full decode start",
+              meta: { jobId: job.id },
             });
+            const fullResult = await withTimeout(
+              requestServerDecode({
+                blob: job.fullBlob,
+                mode: "full",
+                dateFormat: patient.dateFormat,
+                signal: abort.signal,
+                timeoutMs: stepBudget(),
+              }),
+              stepBudget() + 250,
+              { reading: null, error: "network" as const },
+            );
+            if (superseded()) return;
+            if (stale()) continue;
             recordOcrDiagnostic({
               stage: "server",
               message: "full decode",
               ms: Math.round(performance.now() - fullStarted),
               meta: {
+                jobId: job.id,
                 found: Boolean(fullResult.reading),
                 method: fullResult.reading?.detection ?? null,
                 error: fullResult.error ?? null,
@@ -684,11 +859,8 @@ export function BatchWorkspace({
             }
           }
         }
-        if (!mountedRef.current) return;
-        if (stale()) {
-          releaseAbort();
-          continue;
-        }
+        if (superseded()) return;
+        if (stale()) continue;
 
         const warnings = new Set<OcrWarning>(extraction?.warnings ?? []);
         const deviceValueConfident = Boolean(
@@ -819,8 +991,10 @@ export function BatchWorkspace({
           message: `digit model ${classifierStatus}`,
           meta: { method: engine ?? "rule" },
         });
+        const hasAnyValue = Boolean(value) || Boolean(special) || Boolean(measuredAtLocal);
+        const settledStatus: BatchDraft["ocrStatus"] = hasAnyValue ? "ready" : "error";
         const patch: Partial<BatchDraft> = {
-          ocrStatus: "ready",
+          ocrStatus: settledStatus,
           confidence,
           warnings: [...warnings],
           debug: extraction?.debug,
@@ -835,15 +1009,20 @@ export function BatchWorkspace({
           dateCheck,
           aiStatus: needsAiAfter && online ? "reading" : "idle",
           expanded:
+            settledStatus === "error" ||
             needsAiAfter ||
             warnings.has("low_confidence") ||
             Boolean(special) ||
             !value ||
             !measuredAtLocal,
         };
-        updateDraft(job.id, patch);
-        releaseAbort();
-        settleCapture(job.id);
+        settle(patch);
+        recordOcrDiagnostic({
+          stage: "input",
+          message: "row settled",
+          ms: Math.round(performance.now() - startedAt),
+          meta: { jobId: job.id, status: settledStatus },
+        });
         if (needsAiAfter && online) {
           const numericValue = special ? null : Number(value);
           const deviceHint =
@@ -857,10 +1036,32 @@ export function BatchWorkspace({
               : undefined;
           enqueueFreeAi(job.id, job.blob, deviceHint, classifierStatus);
         }
+        } catch (error) {
+          recordOcrDiagnostic({
+            stage: "input",
+            message: "row processing failed",
+            error: error instanceof Error ? error.message : String(error),
+            meta: { jobId: job.id },
+          });
+          if (!superseded()) {
+            settle({
+              ...rowPartialRef.current.get(job.id),
+              ocrStatus: "error",
+              aiStatus: "idle",
+              expanded: true,
+            });
+          }
+        } finally {
+          window.clearTimeout(watchdog);
+          releaseAbort();
+          rowPartialRef.current.delete(job.id);
+        }
       }
     } finally {
-      runningRef.current = false;
-      if (mountedRef.current && queueRef.current.length > 0) void processQueue();
+      if (queueTokenRef.current === runToken) {
+        runningRef.current = false;
+        if (mountedRef.current && queueRef.current.length > 0) void processQueue();
+      }
     }
   }
 
@@ -1024,6 +1225,8 @@ export function BatchWorkspace({
     fullBlobsRef.current.delete(id);
     imageUrlByIdRef.current.delete(id);
     jobSeqRef.current.delete(id);
+    rowFinalizedRef.current.delete(id);
+    rowPartialRef.current.delete(id);
     serverAbortRef.current.get(id)?.abort();
     serverAbortRef.current.delete(id);
     settleCapture(id);
@@ -1037,6 +1240,11 @@ export function BatchWorkspace({
   function retryDraft(id: string) {
     const blob = blobsRef.current.get(id);
     if (!blob) return;
+    rowFinalizedRef.current.delete(id);
+    rowPartialRef.current.delete(id);
+    jobSeqRef.current.set(id, (jobSeqRef.current.get(id) ?? 0) + 1);
+    serverAbortRef.current.get(id)?.abort();
+    serverAbortRef.current.delete(id);
     updateDraft(id, {
       ocrStatus: "queued",
       confidence: null,
@@ -1051,10 +1259,12 @@ export function BatchWorkspace({
       aiCheck: false,
       dateCheck: false,
     });
+    queueRef.current = queueRef.current.filter((job) => job.id !== id);
     queueRef.current.push({
       id,
       blob,
-      ocrBlob: ocrBlobsRef.current.get(id),
+      ocrBlob: ocrBlobsRef.current.get(id) ?? blob,
+      fullBlob: fullBlobsRef.current.get(id),
     });
     void processQueue();
   }
@@ -1242,6 +1452,8 @@ export function BatchWorkspace({
       setAttemptedSave(false);
       setMode("manual");
       queueRef.current = [];
+      rowFinalizedRef.current.clear();
+      rowPartialRef.current.clear();
       blobsRef.current.clear();
       ocrBlobsRef.current.clear();
       for (const url of imageUrlsRef.current) URL.revokeObjectURL(url);

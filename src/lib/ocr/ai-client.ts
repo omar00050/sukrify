@@ -24,6 +24,7 @@ export interface AiResponse {
 
 const MAX_SIDE = 800;
 const JPEG_QUALITY = 0.82;
+const DEFAULT_TIMEOUT_MS = 150_000;
 
 export async function prepareAiImage(blob: Blob): Promise<string> {
   const bitmap = await createImageBitmap(blob);
@@ -50,25 +51,22 @@ export async function prepareAiImage(blob: Blob): Promise<string> {
   }
 }
 
-async function postJson(
-  body: Record<string, unknown>,
-  signal?: AbortSignal,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 150_000);
-  const abort = () => controller.abort();
-  signal?.addEventListener("abort", abort, { once: true });
-  try {
-    return await fetch("/api/ocr", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } finally {
-    window.clearTimeout(timeout);
-    signal?.removeEventListener("abort", abort);
-  }
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 export interface AiDeviceHint {
@@ -84,6 +82,7 @@ export async function requestAiReading({
   device,
   classifier,
   signal,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 }: {
   patientId: string;
   blob: Blob;
@@ -91,18 +90,35 @@ export async function requestAiReading({
   device?: AiDeviceHint;
   classifier?: DigitModelStatus;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<AiResponse> {
-  let image: string;
+  // One deadline covers image preparation and the request so a stalled
+  // encoder or provider can never leave the row waiting indefinitely.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
   try {
-    image = await prepareAiImage(blob);
-  } catch {
-    return { reading: null, paidAvailable: false, paidStatus: "disabled", error: "image" };
-  }
-  try {
+    let image: string;
+    try {
+      image = await raceAbort(prepareAiImage(blob), controller.signal);
+    } catch {
+      return {
+        reading: null,
+        paidAvailable: false,
+        paidStatus: "disabled",
+        error: controller.signal.aborted ? "network" : "image",
+      };
+    }
     const body: Record<string, unknown> = { mode, patientId, image };
     if (device) body.device = device;
     if (classifier) body.classifier = classifier;
-    const response = await postJson(body, signal);
+    const response = await fetch("/api/ocr", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
     if (!response.ok) {
       const payload = (await response.json().catch(() => null)) as { error?: string } | null;
       return {
@@ -116,6 +132,9 @@ export async function requestAiReading({
     return payload;
   } catch {
     return { reading: null, paidAvailable: false, paidStatus: "disabled", error: "network" };
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
   }
 }
 
