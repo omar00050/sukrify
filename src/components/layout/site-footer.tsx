@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { Link } from "@/i18n/navigation";
+import { usePathname } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
 import { Heart } from "lucide-react";
 import { Logo, LogoMark } from "@/components/brand/logo";
@@ -58,11 +58,23 @@ function FooterLink({
   href,
   children,
   external,
+  raw,
 }: {
   href: string;
   children: React.ReactNode;
   external?: boolean;
+  raw?: boolean;
 }) {
+  if (raw) {
+    return (
+      <a
+        href={href}
+        className="text-[12px] leading-6 text-muted-foreground transition-colors hover:text-primary"
+      >
+        {children}
+      </a>
+    );
+  }
   if (external) {
     return (
       <a
@@ -206,7 +218,9 @@ export function SiteFooter() {
                 <FooterLink href="/sitemap">{t("siteMap")}</FooterLink>
               </li>
               <li>
-                <FooterLink href="/sitemap.xml">{t("xmlSitemap")}</FooterLink>
+                <FooterLink href="/sitemap.xml" raw>
+                {t("xmlSitemap")}
+              </FooterLink>
               </li>
               <li>
                 <FooterLink href="/guide#faq">{t("faq")}</FooterLink>
@@ -226,7 +240,9 @@ export function SiteFooter() {
                 <FooterLink href="/privacy">{t("privacyPolicy")}</FooterLink>
               </li>
               <li>
-                <FooterLink href="/LICENSE.txt">{t("license")}</FooterLink>
+                <FooterLink href="/LICENSE.txt" raw>
+                {t("license")}
+              </FooterLink>
               </li>
             </ul>
           </div>

@@ -7,6 +7,9 @@ import { ThemeProvider, useTheme } from "next-themes";
 import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { InstallProvider } from "@/components/pwa/install-provider";
+import { ViewportSync } from "@/components/layout/viewport-sync";
+import { LocaleSync } from "@/components/layout/locale-sync";
+import { OfflineSupport } from "@/components/offline/offline-support";
 import { ServiceWorkerManager } from "@/components/pwa/service-worker-manager";
 import { PushSubscriptionSync } from "@/components/pwa/push-subscription-sync";
 import { PageViewTracker } from "@/components/analytics/page-view-tracker";
@@ -53,6 +56,9 @@ export function Providers({
         <InstallProvider>
           <SessionProvider refetchOnWindowFocus={false}>
             <TooltipProvider delayDuration={220}>
+              <ViewportSync />
+              <LocaleSync />
+              <OfflineSupport />
               {children}
               <Suspense fallback={null}>
                 <PageViewTracker />

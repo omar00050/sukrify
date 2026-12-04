@@ -88,8 +88,32 @@ export function normalizeReadingValue(value: number, special?: "HI" | "LO" | nul
   return Math.round(value);
 }
 
+/**
+ * Estimated HbA1c (GMI) needs at least 14 non-HI/LO readings covering at
+ * least 14 calendar days. Below that it is not shown at all.
+ */
+export const GMI_MIN_READINGS = 14;
+export const GMI_MIN_DAYS = 14;
+
 export function calculateStats(readings: ReadingDTO[]): GlucoseStats {
   const count = readings.length;
+  const gmiExcludedHigh = readings.filter((reading) => reading.special === "HI").length;
+  const gmiExcludedLow = readings.filter((reading) => reading.special === "LO").length;
+  // HI/LO readings sit at the display limits (600/20) and would skew the mean;
+  // they are excluded from the GMI estimate only.
+  const gmiValues = readings
+    .filter((reading) => !reading.special)
+    .map((reading) => normalizeReadingValue(reading.value, reading.special));
+  const gmiTimes = readings
+    .filter((reading) => !reading.special)
+    .map((reading) => new Date(reading.measuredAt).getTime())
+    .filter((time) => Number.isFinite(time));
+  const gmiSpanDays =
+    gmiTimes.length >= 2
+      ? Math.max(1, Math.floor((Math.max(...gmiTimes) - Math.min(...gmiTimes)) / 86_400_000) + 1)
+      : 0;
+  const gmiAvailable =
+    gmiValues.length >= GMI_MIN_READINGS && gmiSpanDays >= GMI_MIN_DAYS;
   if (count === 0) {
     return {
       count: 0,
@@ -99,6 +123,11 @@ export function calculateStats(readings: ReadingDTO[]): GlucoseStats {
       stdDev: 0,
       inRangePercent: 0,
       gmi: 0,
+      gmiAvailable: false,
+      gmiReadings: 0,
+      gmiExcludedHigh: 0,
+      gmiExcludedLow: 0,
+      gmiSpanDays: 0,
       categories: { veryLow: 0, low: 0, inRange: 0, high: 0, veryHigh: 0 },
     };
   }
@@ -116,6 +145,10 @@ export function calculateStats(readings: ReadingDTO[]): GlucoseStats {
   for (const reading of readings) {
     categories[getReadingStatus(reading)] += 1;
   }
+  const gmiAverage =
+    gmiValues.length > 0
+      ? gmiValues.reduce((sum, value) => sum + value, 0) / gmiValues.length
+      : 0;
   return {
     count,
     average,
@@ -123,7 +156,12 @@ export function calculateStats(readings: ReadingDTO[]): GlucoseStats {
     max: Math.max(...values),
     stdDev: Math.sqrt(variance),
     inRangePercent: (categories.inRange / count) * 100,
-    gmi: 3.31 + 0.02392 * average,
+    gmi: gmiAvailable ? 3.31 + 0.02392 * gmiAverage : 0,
+    gmiAvailable,
+    gmiReadings: gmiValues.length,
+    gmiExcludedHigh,
+    gmiExcludedLow,
+    gmiSpanDays,
     categories,
   };
 }
@@ -150,11 +188,12 @@ type DuplicateCandidate = {
   special?: "HI" | "LO" | null;
 };
 
-export function findDuplicateKind(
+export function findDuplicateMatch<T extends DuplicateCandidate>(
   candidate: DuplicateCandidate,
-  comparisons: DuplicateCandidate[],
-): "none" | "possible" | "exact" {
+  comparisons: T[],
+): { kind: "exact" | "possible"; match: T } | null {
   const candidateValue = normalizeReadingValue(candidate.value, candidate.special);
+  let possible: { kind: "possible"; match: T } | null = null;
   for (const existing of comparisons) {
     if (normalizeReadingValue(existing.value, existing.special) !== candidateValue) continue;
     const diff = Math.abs(
@@ -163,10 +202,17 @@ export function findDuplicateKind(
         new Date(existing.measuredAt),
       ),
     );
-    if (Math.floor(diff / 60_000) === 0) return "exact";
-    if (diff <= 5 * 60_000) return "possible";
+    if (Math.floor(diff / 60_000) === 0) return { kind: "exact", match: existing };
+    if (!possible && diff <= 5 * 60_000) possible = { kind: "possible", match: existing };
   }
-  return "none";
+  return possible;
+}
+
+export function findDuplicateKind(
+  candidate: DuplicateCandidate,
+  comparisons: DuplicateCandidate[],
+): "none" | "possible" | "exact" {
+  return findDuplicateMatch(candidate, comparisons)?.kind ?? "none";
 }
 
 export function sortReadingsDescending(readings: ReadingDTO[]): ReadingDTO[] {

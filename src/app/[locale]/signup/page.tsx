@@ -8,11 +8,14 @@ import type { AppLocale } from "@/lib/dates";
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = (await getLocale()) as AppLocale;
-  return buildPageMetadata({ page: "signup", locale });
+  return buildPageMetadata({ page: "signup", locale, index: false });
 }
 
 export default async function SignupPage() {
   const session = await auth();
-  if (session?.user?.id) redirect("/dashboard");
+  if (session?.user?.id) {
+    const locale = (await getLocale()) as AppLocale;
+    redirect(`/${locale}/dashboard`);
+  }
   return <AuthForm mode="signup" />;
 }

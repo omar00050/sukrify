@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Link } from "@/i18n/navigation";
+import { useRouter } from "@/i18n/navigation";
 import { getCsrfToken, signIn } from "next-auth/react";
 import { useTranslations } from "next-intl";
 import { AlertCircle, ArrowLeft, Check, Eye, EyeOff, LockKeyhole } from "lucide-react";

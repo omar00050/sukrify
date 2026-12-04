@@ -39,34 +39,45 @@ describe("service worker cache policy", () => {
 
   it("caches only the explicit safe navigation allowlist", () => {
     expect(CACHEABLE_NAVIGATIONS).toEqual([
-      "/",
-      "/about",
-      "/terms",
-      "/privacy",
-      "/dashboard",
+      "/ar",
+      "/en",
+      "/ar/about",
+      "/en/about",
+      "/ar/terms",
+      "/en/terms",
+      "/ar/privacy",
+      "/en/privacy",
+      "/ar/dashboard",
+      "/en/dashboard",
+      "/ar/sitemap",
+      "/en/sitemap",
       "/offline.html",
+      "/offline/ar.html",
+      "/offline/en.html",
     ]);
-    expect(isCacheableNavigation(new URL("https://sukrify.app/about"))).toBe(true);
-    expect(isCacheableNavigation(new URL("https://sukrify.app/about?lang=en"))).toBe(true);
-    expect(isCacheableNavigation(new URL("https://sukrify.app/dashboard"))).toBe(true);
-    expect(isCacheableNavigation(new URL("https://sukrify.app/dashboard?lang=en"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/ar/about"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/en/about"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/ar/dashboard"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/en/dashboard"))).toBe(true);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/about"))).toBe(false);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/about?lang=en"))).toBe(false);
   });
 
   it("never stores /profile/*, /admin/*, /login, /signup, or dashboard pages with data", () => {
     for (const pathname of [
-      "/profile",
-      "/profile/patient-id",
-      "/profile/patient-id/batch",
-      "/admin/analytics",
-      "/contribute",
-      "/login",
-      "/signup",
-      "/settings",
+      "/ar/profile",
+      "/en/profile/patient-id",
+      "/ar/profile/patient-id/batch",
+      "/en/admin/analytics",
+      "/ar/contribute",
+      "/en/login",
+      "/ar/signup",
+      "/en/settings",
     ]) {
       expect(isCacheableNavigation(new URL(`https://sukrify.app${pathname}`))).toBe(false);
     }
-    expect(isCacheableNavigation(new URL("https://sukrify.app/dashboard?patient=abc"))).toBe(false);
-    expect(isCacheableNavigation(new URL("https://sukrify.app/dashboard?_rsc=1"))).toBe(false);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/ar/dashboard?patient=abc"))).toBe(false);
+    expect(isCacheableNavigation(new URL("https://sukrify.app/en/dashboard?_rsc=1"))).toBe(false);
     expect(template).toContain("mayContainUserData(url)");
     expect(template).not.toContain("await cache.put(request, response.clone());\n            }\n            return response;\n          } catch {\n            const cached = await caches.match(request, { ignoreSearch: false });");
   });

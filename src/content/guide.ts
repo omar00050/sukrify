@@ -429,8 +429,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         en: "Web push on iPhone requires iOS 16.4 or later after adding the app to the home screen.",
       },
       {
-        ar: "تُخزَّن واجهة التطبيق للعمل دون اتصال؛ أما المزامنة فتحتاج شبكة عند عودتها.",
-        en: "The app shell is cached for offline use; synchronization resumes when you are back online.",
+        ar: "عند انقطاع الاتصال تُحفظ التغييرات على جهازك وتُرفع تلقائياً عند عودة الشبكة، وتبقى البيانات المحمّلة سابقاً متاحة للقراءة. تحديثات القراءة المباشرة ومساعدة الكاميرا عبر الإنترنت تحتاج اتصالاً.",
+        en: "When you are offline, changes are saved on this device and upload automatically when the connection returns; previously loaded data stays readable. Live updates and online camera-reading help need a connection.",
       },
     ],
   },

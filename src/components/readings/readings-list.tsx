@@ -69,6 +69,7 @@ export function ReadingsList({
   const tCommon = useTranslations("Common");
   const tContext = useTranslations("Context");
   const tExternal = useTranslations("External");
+  const tOffline = useTranslations("Offline");
   const reduceMotion = useReducedMotion();
 
   const groups: Group[] = [];
@@ -182,7 +183,21 @@ export function ReadingsList({
                               {reading.special === "HI" ? t("specialHi") : t("specialLo")}
                             </span>
                           ) : null}
+                          {reading.pendingSync ? (
+                            <Badge
+                              variant="outline"
+                              className="gap-1 border-dashed px-2 py-0.5 text-[9px] text-muted-foreground"
+                            >
+                              <span aria-hidden="true">⏳</span>
+                              {tOffline("pendingBadge")}
+                            </Badge>
+                          ) : null}
                         </div>
+                        {reading.duplicateWarning ? (
+                          <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[9px] font-medium text-amber-800 dark:text-amber-200">
+                            {tOffline("duplicateWarning")}
+                          </p>
+                        ) : null}
                         {isPending ? (
                           <p className="mt-1.5 inline-flex flex-wrap items-center gap-x-1.5 rounded-md border border-status-high/20 bg-status-highSoft/60 px-2 py-1 text-[9px] font-medium text-status-high">
                             <span>{tExternal("pendingLabel")}</span>

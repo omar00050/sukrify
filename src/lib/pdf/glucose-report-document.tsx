@@ -30,6 +30,11 @@ export interface ReportLabels {
   tir: string;
   gmi: string;
   gmiNote: string;
+  gmiSource: string;
+  gmiNotEnough: string;
+  gmiMinimumHint: string;
+  gmiExcludedHigh: string | null;
+  gmiExcludedLow: string | null;
   tirTitle: string;
   chartTitle: string;
   readingsTitle: string;
@@ -161,7 +166,18 @@ export function GlucoseReportDocument({
     statLabel: { fontSize: 7, color: "#65756F" },
     statValue: { fontSize: 14, fontWeight: 700, marginTop: 3, color: "#14231F" },
     statValueAccent: { color: "#16A34A" },
-    statValueSmall: { fontSize: 11 },
+    statValueSmall: { fontSize: 9 },
+    statSub: { fontSize: 6, color: "#788781", marginTop: 2 },
+    gmiNotice: {
+      marginTop: 4,
+      borderWidth: 0.75,
+      borderColor: "#DCE7E2",
+      backgroundColor: "#F6FAF8",
+      borderRadius: 7,
+      padding: 8,
+    },
+    gmiNoticeTitle: { fontSize: 7.5, fontWeight: 700, color: "#14231F" },
+    gmiNoticeText: { fontSize: 6.5, color: "#5F6F69", marginTop: 2, lineHeight: 1.45 },
     statUnit: { fontSize: 6.5, fontWeight: 400, color: "#65756F" },
     tirBar: { flexDirection: rowDir, height: 12, borderRadius: 6, overflow: "hidden", backgroundColor: "#EEF3F1", marginTop: 2 },
     tirSegment: { height: 12 },
@@ -339,7 +355,7 @@ export function GlucoseReportDocument({
 
         <Text style={[styles.text, styles.sectionTitle]}>{labels.statsTitle}</Text>
         <View style={styles.statsGrid}>
-          {[
+          {([
             {
               label: labels.average,
               value: `${formatNumber(toDisplayGlucose(stats.average, unit), locale, {
@@ -355,11 +371,15 @@ export function GlucoseReportDocument({
             },
             {
               label: labels.gmi,
-              value: `${formatNumber(stats.gmi, locale, {
-                minimumFractionDigits: 1,
-                maximumFractionDigits: 1,
-              })}%`,
+              value: stats.gmiAvailable
+                ? `${formatNumber(stats.gmi, locale, {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  })}%`
+                : labels.gmiNotEnough,
               unit: "",
+              small: !stats.gmiAvailable,
+              sub: stats.gmiAvailable ? labels.gmiSource : labels.gmiMinimumHint,
             },
             {
               label: labels.min,
@@ -387,21 +407,41 @@ export function GlucoseReportDocument({
               }),
               unit,
             },
-          ].map((item) => (
+          ] as Array<{ label: string; value: string; unit: string; accent?: boolean; small?: boolean; sub?: string }>).map((item) => (
             <View key={item.label} style={styles.statCard}>
               <View style={styles.statInner}>
                 <Text style={[styles.text, styles.statLabel]}>{item.label}</Text>
-                <Text style={[styles.text, styles.statValue, item.accent ? styles.statValueAccent : {}]}>
+                <Text
+                  style={[
+                    styles.text,
+                    styles.statValue,
+                    item.accent ? styles.statValueAccent : {},
+                    item.small ? styles.statValueSmall : {},
+                  ]}
+                >
                   {item.value}
                   {item.unit ? <Text style={styles.statUnit}> {item.unit}</Text> : null}
                 </Text>
+                {item.sub ? (
+                  <Text style={[styles.text, styles.statSub]}>{item.sub}</Text>
+                ) : null}
               </View>
             </View>
           ))}
         </View>
-        <Text style={[styles.text, styles.source]}>
-          {labels.gmiNote}
-        </Text>
+        <View style={styles.gmiNotice}>
+          <Text style={[styles.text, styles.gmiNoticeTitle]}>{labels.gmi}</Text>
+          <Text style={[styles.text, styles.gmiNoticeText]}>{labels.gmiNote}</Text>
+          {!stats.gmiAvailable ? (
+            <Text style={[styles.text, styles.gmiNoticeText]}>{labels.gmiMinimumHint}</Text>
+          ) : null}
+          {labels.gmiExcludedHigh ? (
+            <Text style={[styles.text, styles.gmiNoticeText]}>{labels.gmiExcludedHigh}</Text>
+          ) : null}
+          {labels.gmiExcludedLow ? (
+            <Text style={[styles.text, styles.gmiNoticeText]}>{labels.gmiExcludedLow}</Text>
+          ) : null}
+        </View>
 
         <Text style={[styles.text, styles.sectionTitle]}>{labels.tirTitle}</Text>
         <View style={styles.tirBar}>

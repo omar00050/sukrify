@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import Link from "next/link";
+import { useRouter } from "@/i18n/navigation";
+import { Link } from "@/i18n/navigation";
 import { signIn, useSession } from "next-auth/react";
 import { useTranslations } from "next-intl";
 import { AlertCircle, ArrowLeft, Hash, LockKeyhole, UserPlus } from "lucide-react";

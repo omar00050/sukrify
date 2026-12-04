@@ -13,6 +13,18 @@ export const SEO_PAGES = [
 
 export type SeoPage = (typeof SEO_PAGES)[number];
 
+// Indexable public pages (auth pages are noindex and stay out of the sitemap).
+export const INDEXABLE_SEO_PAGES = [
+  "home",
+  "about",
+  "guide",
+  "sitemap",
+  "terms",
+  "privacy",
+] as const;
+
+export type IndexableSeoPage = (typeof INDEXABLE_SEO_PAGES)[number];
+
 export interface SeoDescriptor {
   path: string;
   title: string;

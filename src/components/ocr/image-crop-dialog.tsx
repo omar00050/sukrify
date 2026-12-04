@@ -223,7 +223,7 @@ export function ImageCropDialog({
         if (!open && !processing) onCancel();
       }}
     >
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl" guarded={processing}>
         <DialogHeader>
           <DialogTitle>{t("cropTitle")}</DialogTitle>
           <DialogDescription>

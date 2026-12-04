@@ -2,7 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { useLocale } from "next-intl";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "@/i18n/navigation";
+import { useSearchParams } from "next/navigation";
 import { isTrackablePath } from "@/lib/analytics-shared";
 import type { AppLocale } from "@/lib/dates";
 
@@ -21,7 +22,7 @@ export function PageViewTracker() {
     }
 
     const search = searchParams.toString();
-    const key = `${pathname}?${search}`;
+    const key = `${locale}:${pathname}?${search}`;
     if (lastTracked.current === key) return;
     lastTracked.current = key;
 

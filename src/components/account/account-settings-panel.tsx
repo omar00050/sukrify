@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { signOut } from "next-auth/react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   Download,
   ExternalLink,
@@ -21,6 +21,7 @@ import {
 import { NotificationSettings } from "@/components/notifications/notification-settings";
 import { OcrSharingSettings } from "@/components/account/ocr-sharing-settings";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -40,6 +41,7 @@ export function AccountSettingsPanel({
   email: string;
   name: string | null;
 }) {
+  const locale = useLocale();
   const t = useTranslations("AccountSettings");
   const common = useTranslations("Common");
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
@@ -48,6 +50,7 @@ export function AccountSettingsPanel({
   const [password, setPassword] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
 
   async function downloadExport(format: "json" | "csv") {
     if (exporting) return;
@@ -95,7 +98,7 @@ export function AccountSettingsPanel({
       schedulePageCacheClearAfterNavigation();
       await clearUserPageCaches();
       toast.success(t("deleted"));
-      await signOut({ callbackUrl: "/" });
+      await signOut({ callbackUrl: `/${locale}` });
     } catch {
       setDeleteError(t("deleteError"));
     } finally {
@@ -111,6 +114,15 @@ export function AccountSettingsPanel({
       setPassword("");
       setDeleteError("");
     }
+  }
+
+  function handleDeleteOpenChange(open: boolean) {
+    if (!open && deleting) return;
+    if (!open && (confirmEmail.trim() !== "" || password !== "")) {
+      setDiscardOpen(true);
+      return;
+    }
+    resetDeleteDialog(open);
   }
 
   return (
@@ -218,8 +230,10 @@ export function AccountSettingsPanel({
         </section>
       </div>
 
-      <Dialog open={deleteOpen} onOpenChange={resetDeleteDialog}>
-        <DialogContent className="sm:max-w-md">
+      <Dialog open={deleteOpen} onOpenChange={handleDeleteOpenChange}>
+        <DialogContent className="sm:max-w-md"
+          guarded={deleting || confirmEmail.trim() !== "" || password !== ""}
+        >
           <DialogHeader>
             <DialogTitle>{t("deleteTitle")}</DialogTitle>
             <DialogDescription>{t("deleteDesc")}</DialogDescription>
@@ -259,7 +273,7 @@ export function AccountSettingsPanel({
               <Button
                 type="button"
                 variant="ghost"
-                onClick={() => resetDeleteDialog(false)}
+                onClick={() => handleDeleteOpenChange(false)}
                 disabled={deleting}
               >
                 {common("cancel")}
@@ -280,6 +294,19 @@ export function AccountSettingsPanel({
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={discardOpen}
+        onOpenChange={setDiscardOpen}
+        title={common("discardChangesTitle")}
+        description={common("discardChangesDesc")}
+        confirmLabel={common("discardChangesConfirm")}
+        cancelLabel={common("keepEditing")}
+        onConfirm={() => {
+          setDiscardOpen(false);
+          resetDeleteDialog(false);
+        }}
+      />
     </div>
   );
 }

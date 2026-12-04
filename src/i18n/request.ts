@@ -1,16 +1,10 @@
 import { getRequestConfig } from "next-intl/server";
-import { cookies, headers } from "next/headers";
+import { routing } from "./routing";
 import { isAppLocale } from "@/lib/dates";
 
-export default getRequestConfig(async () => {
-  const [cookieStore, requestHeaders] = await Promise.all([cookies(), headers()]);
-  const requestedLocale = requestHeaders.get("x-sukrify-locale");
-  const cookieLocale = cookieStore.get("sukrify_locale")?.value;
-  const locale = isAppLocale(requestedLocale)
-    ? requestedLocale
-    : isAppLocale(cookieLocale)
-      ? cookieLocale
-      : "ar";
+export default getRequestConfig(async ({ requestLocale }) => {
+  const requested = await requestLocale;
+  const locale = isAppLocale(requested) ? requested : routing.defaultLocale;
   return {
     locale,
     timeZone: "UTC",

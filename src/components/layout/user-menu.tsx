@@ -1,8 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
-import { useTranslations } from "next-intl";
-import Link from "next/link";
+import { useLocale, useTranslations } from "next-intl";
+import { Link } from "@/i18n/navigation";
 import { BarChart3, LayoutDashboard, LogOut, Settings2 } from "lucide-react";
 import { clearUserPageCaches, schedulePageCacheClearAfterNavigation } from "@/lib/client-cache";
 import {
@@ -14,11 +15,40 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { countOutbox, subscribeOutbox } from "@/lib/offline/outbox";
 
 export function UserMenu() {
   const { data: session, status } = useSession();
+  const locale = useLocale();
   const t = useTranslations("Common");
+  const tOffline = useTranslations("Offline");
   const nav = useTranslations("Nav");
+  const [pendingCount, setPendingCount] = useState(0);
+  const [signOutConfirm, setSignOutConfirm] = useState(false);
+
+  useEffect(() => {
+    const accountId = session?.user?.id;
+    let active = true;
+    const refresh = async () => {
+      const count = accountId ? await countOutbox(accountId).catch(() => 0) : 0;
+      if (active) setPendingCount(count);
+    };
+    void refresh();
+    const unsubscribe = subscribeOutbox(() => void refresh());
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [session?.user?.id]);
+
+  function performSignOut() {
+    void (async () => {
+      schedulePageCacheClearAfterNavigation();
+      await clearUserPageCaches();
+      await signOut({ callbackUrl: `/${locale}` });
+    })();
+  }
 
   if (status === "loading") {
     return <Skeleton className="h-9 w-9 rounded-full" />;
@@ -32,6 +62,7 @@ export function UserMenu() {
   const initial = label.slice(0, 1).toUpperCase();
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
@@ -70,11 +101,11 @@ export function UserMenu() {
         ) : null}
         <DropdownMenuItem
           onSelect={() => {
-            void (async () => {
-              schedulePageCacheClearAfterNavigation();
-              await clearUserPageCaches();
-              await signOut({ callbackUrl: "/" });
-            })();
+            if (pendingCount > 0) {
+              setSignOutConfirm(true);
+              return;
+            }
+            performSignOut();
           }}
           className="text-destructive focus:text-destructive"
         >
@@ -83,5 +114,18 @@ export function UserMenu() {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    <ConfirmDialog
+      open={signOutConfirm}
+      onOpenChange={setSignOutConfirm}
+      title={tOffline("signOutTitle")}
+      description={tOffline("signOutDesc", { count: pendingCount })}
+      confirmLabel={tOffline("signOutConfirm")}
+      cancelLabel={t("cancel")}
+      onConfirm={() => {
+        setSignOutConfirm(false);
+        performSignOut();
+      }}
+    />
+    </>
   );
 }

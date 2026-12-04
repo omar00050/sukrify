@@ -321,7 +321,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-class RemoteRepository implements DataRepository {
+export class RemoteRepository implements DataRepository {
   mode = "remote" as const;
 
   async listPatients(): Promise<PatientSummary[]> {
@@ -399,13 +399,19 @@ class RemoteRepository implements DataRepository {
 
   async createReadings(patientId: string, inputs: ReadingInput[]): Promise<ReadingDTO[]> {
     const created: ReadingDTO[] = [];
-    for (let index = 0; index < inputs.length; index += 100) {
-      const chunk = inputs.slice(index, index + 100);
-      const data = await apiFetch<{ readings: ReadingDTO[] }>(
-        `/api/patients/${encodeURIComponent(patientId)}/readings`,
-        { method: "POST", body: JSON.stringify({ readings: chunk }) },
-      );
-      created.push(...data.readings);
+    for (let offset = 0; offset < inputs.length; offset += 100) {
+      const chunk = inputs.slice(offset, offset + 100);
+      const data = await apiFetch<{
+        readings: ReadingDTO[];
+        duplicates?: Array<{ index: number; kind: "exact" | "possible" }>;
+      }>(`/api/patients/${encodeURIComponent(patientId)}/readings`, {
+        method: "POST",
+        body: JSON.stringify({ readings: chunk }),
+      });
+      const flagged = new Set((data.duplicates ?? []).map((entry) => entry.index));
+      data.readings.forEach((reading, index) => {
+        created.push(flagged.has(index) ? { ...reading, duplicateWarning: true } : reading);
+      });
     }
     return created;
   }
@@ -429,8 +435,6 @@ class RemoteRepository implements DataRepository {
     );
   }
 }
-
-export const remoteRepository = new RemoteRepository();
 
 export function createLocalRepository(): DataRepository {
   return new LocalRepository();

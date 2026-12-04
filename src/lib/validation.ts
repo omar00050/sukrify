@@ -79,9 +79,15 @@ export const patientUpdateSchema = z.object({
   contributionsEnabled: z.boolean().optional(),
 });
 
+const clientIdSchema = z.string().trim().min(8).max(64);
+
 export const insulinTypeInputSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(60),
   kind: z.enum(INSULIN_KINDS),
+});
+
+export const insulinTypeCreateSchema = insulinTypeInputSchema.extend({
+  clientId: clientIdSchema.optional(),
 });
 
 export const insulinTypeUpdateSchema = insulinTypeInputSchema.partial().extend({
@@ -95,6 +101,7 @@ const insulinDoseSchema = z.object({
 
 export const readingInputSchema = z
   .object({
+    clientId: clientIdSchema.optional(),
     value: z.coerce.number().int().min(20).max(600),
     special: z.enum(SPECIAL_VALUES).optional().nullable(),
     measuredAt: z.coerce.date(),

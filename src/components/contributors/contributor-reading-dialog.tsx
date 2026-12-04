@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
 import { Camera, Images, ListPlus, PencilLine, Plus, Syringe } from "lucide-react";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { INSULIN_KINDS } from "@/types/domain";
 import { proposeInsulinType } from "@/lib/data/external";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -50,6 +51,23 @@ export function ContributorReadingDialog({
   const [insulinName, setInsulinName] = useState("");
   const [insulinKind, setInsulinKind] = useState<InsulinKind>("rapid");
   const [addingType, setAddingType] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+
+  const dirty =
+    insulinName.trim() !== "" || (showInsulinForm && insulinKind !== "rapid");
+
+  function handleOpenChange(next: boolean) {
+    if (next) {
+      onOpenChange(true);
+      return;
+    }
+    if (addingType) return;
+    if (dirty) {
+      setDiscardOpen(true);
+      return;
+    }
+    onOpenChange(false);
+  }
 
   async function addInsulinType(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -106,8 +124,9 @@ export function ContributorReadingDialog({
   ] as const;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+    <>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="sm:max-w-md" guarded={dirty || addingType}>
         <DialogHeader>
           <DialogTitle>{t("addTitle", { name: patient.displayName })}</DialogTitle>
           <DialogDescription>{t("addDesc")}</DialogDescription>
@@ -216,11 +235,24 @@ export function ContributorReadingDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => handleOpenChange(false)}>
             {tCommon("close")}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={discardOpen}
+      onOpenChange={setDiscardOpen}
+      title={tCommon("discardChangesTitle")}
+      description={tCommon("discardChangesDesc")}
+      confirmLabel={tCommon("discardChangesConfirm")}
+      cancelLabel={tCommon("keepEditing")}
+      onConfirm={() => {
+        setDiscardOpen(false);
+        onOpenChange(false);
+      }}
+    />
+    </>
   );
 }

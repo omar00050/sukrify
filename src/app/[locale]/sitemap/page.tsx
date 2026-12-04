@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { getLocale } from "next-intl/server";
 import { ArrowUpRight, FileText, Globe2, Map, ShieldCheck } from "lucide-react";
 import { JsonLd } from "@/components/seo/json-ld";
@@ -147,17 +147,26 @@ export default async function SiteMapPage() {
                 </h2>
               </div>
               <ul className="mt-3.5 space-y-0.5">
-                {group.links.map((link) => (
-                  <li key={link.href}>
-                    <Link
-                      href={link.href}
-                      className="group flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-[12px] leading-6 text-muted-foreground transition-colors hover:bg-primary-soft/60 hover:text-primary"
-                    >
-                      <span>{link.label}</span>
-                      <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform group-hover:-translate-y-0.5 group-hover:text-primary" aria-hidden="true" />
-                    </Link>
-                  </li>
-                ))}
+                {group.links.map((link) => {
+                  const isFile = /\.(txt|xml|webmanifest)$/.test(link.href);
+                  const className =
+                    "group flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-[12px] leading-6 text-muted-foreground transition-colors hover:bg-primary-soft/60 hover:text-primary";
+                  return (
+                    <li key={link.href}>
+                      {isFile ? (
+                        <a href={link.href} className={className}>
+                          <span>{link.label}</span>
+                          <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform group-hover:-translate-y-0.5 group-hover:text-primary" aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <Link href={link.href} className={className}>
+                          <span>{link.label}</span>
+                          <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform group-hover:-translate-y-0.5 group-hover:text-primary" aria-hidden="true" />
+                        </Link>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           );
@@ -207,7 +216,8 @@ export default async function SiteMapPage() {
           <p className="mt-2.5 text-[11px] leading-5 text-muted-foreground">{copy.languageNote}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Link
-              href="/?lang=ar"
+              href="/"
+              locale="ar"
               hrefLang="ar"
               className="inline-flex h-8 items-center rounded-lg border border-border/70 bg-background px-3 text-[11px] font-medium text-foreground transition-colors hover:border-primary/25 hover:text-primary"
               lang="ar"
@@ -215,7 +225,8 @@ export default async function SiteMapPage() {
               {copy.arabic}
             </Link>
             <Link
-              href="/?lang=en"
+              href="/"
+              locale="en"
               hrefLang="en"
               className="inline-flex h-8 items-center rounded-lg border border-border/70 bg-background px-3 text-[11px] font-medium text-foreground transition-colors hover:border-primary/25 hover:text-primary"
               lang="en"
@@ -226,13 +237,13 @@ export default async function SiteMapPage() {
           <div className="mt-4 border-t border-border/60 pt-3">
             <p className="text-[11px] font-semibold text-foreground">{copy.xmlTitle}</p>
             <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{copy.xmlDesc}</p>
-            <Link
+            <a
               href="/sitemap.xml"
               className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium text-primary underline-offset-4 hover:underline"
             >
               {copy.xmlCta}
               <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-            </Link>
+            </a>
           </div>
         </section>
       </div>

@@ -6,6 +6,7 @@ import { decodeSevenSegment, type SevenSegmentResult } from "@/lib/ocr/seven-seg
 import { parseMeterTime } from "@/lib/ocr/meter-parser";
 import { measureWarpQuality, type FrameQualityMetrics } from "@/lib/ocr/live/quality";
 import { LiveReader } from "@/lib/ocr/live/reader";
+import { BurstSelector } from "@/lib/ocr/live/burst";
 import type { GrayFrame } from "@/lib/ocr/live/fusion";
 import { DECODE_MIN_INTERVAL_MS, LIVE_TICK_MS, nextDecodeInterval } from "@/lib/ocr/live/pacing";
 
@@ -389,6 +390,190 @@ function runNew(frames: Frame[], label: Label): PipelineResult {
   });
 }
 
+const CAPTURE_GRAB_MS = 60;
+const BURST_INTERVAL_MS = 80;
+const BURST_WINDOW_MS = 400;
+const BURST_MAX_FRAMES = 5;
+const BLURRY_WAIT_MS = 1400;
+const CAPTURE_DEADLINE_MS = 6000;
+
+interface CaptureOutcome {
+  captured: boolean;
+  imageMs: number | null;
+  firstSentMs: number | null;
+  firstValueMs: number | null;
+  replacements: number;
+  result: PipelineResult;
+}
+
+function evaluateStill(label: Label, result: SevenSegmentResult): PipelineResult {
+  const valueRaw = result.special ?? (result.value != null ? String(result.value) : "");
+  const valueCorrect = label.special
+    ? valueRaw === label.special
+    : !result.special && result.value != null && result.value === label.value;
+  const dateRaw = result.date
+    ? `${String(result.date.month).padStart(2, "0")}${String(result.date.day).padStart(2, "0")}`
+    : "";
+  const dateCorrect = dateRaw.length === 4 && `${dateRaw.slice(0, 2)}-${dateRaw.slice(2)}` === label.date;
+  const meridiem = result.meridiem;
+  const timeText = result.time
+    ? `${String(result.time.hour).padStart(2, "0")}:${String(result.time.minute).padStart(2, "0")} ${meridiem ?? ""}`.trim()
+    : "";
+  const time = timeText ? normalizeTime(timeText) : null;
+  const expected = normalizeTime(label.time);
+  const timeCorrect = Boolean(time && expected && time.minutes === expected.minutes);
+  const ampmCorrect = Boolean(
+    time?.meridiem && expected?.meridiem && time.meridiem === expected.meridiem,
+  );
+  return {
+    value: { locked: valueRaw !== "", correct: valueCorrect, ms: null },
+    date: { locked: dateRaw !== "", correct: dateCorrect, ms: null },
+    time: { locked: timeText !== "", correct: timeCorrect, ms: null },
+    ampm: { locked: timeText !== "", correct: ampmCorrect, ms: null },
+  };
+}
+
+function decodeStillCost(frames: Frame[], index: number): { result: SevenSegmentResult; cost: number } {
+  const started = performance.now();
+  const result = decodeSevenSegment(frames[index]!.gray, { dateFormat: "MD" });
+  return { result, cost: performance.now() - started };
+}
+
+/** Current policy: wait for a stable live value (3 votes), then take one still. */
+function runCaptureBefore(frames: Frame[], label: Label): CaptureOutcome {
+  const reader = new LiveReader();
+  reader.reset(0);
+  let elapsed = 0;
+  let captureIndex: number | null = null;
+  let capturedAt = 0;
+  for (let index = 0; index < frames.length; index += 1) {
+    const frame = frames[index]!;
+    const gate = reader.observeQuality(frame.quality);
+    elapsed += FRAME_INTERVAL_MS;
+    if (gate.accept) {
+      const started = performance.now();
+      const result = decodeSevenSegment(frame.gray, { dateFormat: "MD" });
+      const decodedAt = elapsed + (performance.now() - started);
+      reader.addAcceptedWarp(frame.gray, frame.quality.sharpness, decodedAt);
+      reader.addDecoded({
+        result,
+        sharpness: frame.quality.sharpness,
+        now: decodedAt,
+        kind: "full",
+      });
+      elapsed = decodedAt;
+    }
+    if (reader.shouldCapture(elapsed)) {
+      captureIndex = index;
+      capturedAt = elapsed;
+      break;
+    }
+  }
+  const usedIndex = captureIndex ?? frames.length - 1;
+  const still = decodeStillCost(frames, usedIndex);
+  const valueLockedInMs = reader.snapshot().valueLockedInMs;
+  // When the live date/time never settle inside the frame window, the old
+  // policy falls back to capturing at the 6 s deadline after the value lock.
+  const imageMs =
+    captureIndex !== null
+      ? capturedAt + CAPTURE_GRAB_MS
+      : valueLockedInMs != null
+        ? valueLockedInMs + CAPTURE_DEADLINE_MS
+        : null;
+  return {
+    captured: imageMs !== null,
+    imageMs,
+    firstSentMs: imageMs,
+    firstValueMs: imageMs === null ? null : imageMs + still.cost,
+    replacements: 0,
+    result: evaluateStill(label, still.result),
+  };
+}
+
+/** New policy: shoot as soon as the screen is detected, burst, keep the sharpest good crop. */
+function runCaptureAfter(frames: Frame[], label: Label): CaptureOutcome {
+  const gateReader = new LiveReader();
+  gateReader.reset(0);
+  const firstGate = gateReader.observeQuality(frames[0]!.quality);
+  const threshold = Math.max(10, Math.round(firstGate.thresholds.sharpness));
+  const selector = new BurstSelector({
+    maxFrames: BURST_MAX_FRAMES,
+    windowMs: BURST_WINDOW_MS,
+    minSharpness: threshold,
+    sharpEnough: Math.round(threshold * 1.5),
+    glareMax: 0.1,
+    improvement: 1.15,
+  });
+  // The live loop must see LCD digits once (false-positive guard) before the
+  // burst starts; that costs the first frame plus one decode.
+  const confirmMs = FRAME_INTERVAL_MS + 40;
+  let chosenFrame = 0;
+  let chosenAt: number | null = null;
+  let firstSentAt: number | null = null;
+  let replacements = 0;
+  for (let index = 0; ; index += 1) {
+    const at = confirmMs + index * BURST_INTERVAL_MS + CAPTURE_GRAB_MS;
+    if (at > BLURRY_WAIT_MS) break;
+    const frame = frames[index % frames.length]!;
+    const update = selector.add({
+      at,
+      sharpness: frame.quality.sharpness,
+      glare: frame.quality.glare,
+    });
+    if (update.selected) {
+      chosenFrame = index % frames.length;
+      chosenAt = at;
+    }
+    if (update.selected && firstSentAt !== null && !update.firstGood) replacements += 1;
+    if (update.firstGood) firstSentAt = at;
+    const burstComplete =
+      selector.state.samples >= BURST_MAX_FRAMES || at >= BURST_WINDOW_MS;
+    if (selector.state.bestGood && (burstComplete || update.done)) break;
+    if (index > 60) break;
+  }
+  const imageAt = chosenAt ?? CAPTURE_GRAB_MS;
+  const still = decodeStillCost(frames, chosenFrame);
+  return {
+    captured: true,
+    imageMs: imageAt,
+    firstSentMs: firstSentAt ?? imageAt,
+    firstValueMs: imageAt + still.cost,
+    replacements,
+    result: evaluateStill(label, still.result),
+  };
+}
+
+function summarizeCapture(rows: CaptureOutcome[]): string {
+  const captured = rows.filter((row) => row.captured);
+  const average = (values: number[]) =>
+    values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : 0;
+  const max = (values: number[]) => (values.length ? Math.max(...values) : 0);
+  const images = captured
+    .map((row) => row.imageMs)
+    .filter((value): value is number => value != null);
+  const sent = captured
+    .map((row) => row.firstSentMs)
+    .filter((value): value is number => value != null);
+  const values = captured
+    .map((row) => row.firstValueMs)
+    .filter((value): value is number => value != null);
+  const correct = (field: keyof PipelineResult) =>
+    `${rows.filter((row) => row.result[field].correct).length}/${rows.length}`;
+  const full = rows.filter(
+    (row) =>
+      row.result.value.correct && row.result.date.correct && row.result.time.correct,
+  ).length;
+  const replacements = rows.reduce((sum, row) => sum + row.replacements, 0);
+  return [
+    `captured ${captured.length}/${rows.length}`,
+    `image avg ${average(images)} ms (max ${max(images)})`,
+    `first-sent avg ${average(sent)} ms`,
+    `first value avg ${average(values)} ms (max ${max(values)})`,
+    `replacements ${replacements}`,
+    `value ${correct("value")} date ${correct("date")} time ${correct("time")} full ${full}/${rows.length}`,
+  ].join(" | ");
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -513,12 +698,22 @@ async function main() {
   if (labels.length === 0) throw new Error("No labeled fixtures found");
 
   const entries: Array<{ label: Label; baseline: PipelineResult; next: PipelineResult }> = [];  const framesByLabel: Frame[][] = [];
+  const captureBefore: CaptureOutcome[] = [];
+  const captureAfter: CaptureOutcome[] = [];
   for (const [index, label] of labels.entries()) {
     const base = await loadGray(label.file);
     const frames = makeFrames(base, SEED + index * 17);    framesByLabel.push(frames);
     const baseline = runBaseline(frames, label);
     const next = runNew(frames, label);
     entries.push({ label, baseline, next });
+    for (let variant = 0; variant < 5; variant += 1) {
+      const variantFrames =
+        variant === 0
+          ? frames
+          : makeFrames(base, SEED + index * 17 + variant * 7919);
+      captureBefore.push(runCaptureBefore(variantFrames, label));
+      captureAfter.push(runCaptureAfter(variantFrames, label));
+    }
     if (VERBOSE) {
       console.log(label.file);
       console.log("  before", baseline);
@@ -546,6 +741,10 @@ async function main() {
   console.log(
     `  full  before ${baselineFullyCorrect}/${entries.length}    after ${nextFullyCorrect}/${entries.length}`,
   );
+  console.log("");
+  console.log("CAPTURE → READING (detection at the first frame, still decode)");
+  console.log(`  before (stability wait): ${summarizeCapture(captureBefore)}`);
+  console.log(`  after  (adaptive burst): ${summarizeCapture(captureAfter)}`);
   await runPacedBenchmark(
     labels.map((label, index) => ({ label, frames: framesByLabel[index]! })),
   );

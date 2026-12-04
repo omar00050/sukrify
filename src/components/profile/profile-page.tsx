@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
-import Link from "next/link";
+import { useRouter } from "@/i18n/navigation";
+import { Link } from "@/i18n/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import {
   Activity,
@@ -23,6 +23,7 @@ import {
   ShieldAlert,
   UsersRound,
   X,
+  CloudOff,
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
@@ -34,11 +35,8 @@ import type {
   ReadingDTO,
 } from "@/types/domain";
 import { READING_CONTEXTS } from "@/types/domain";
-import {
-  createLocalRepository,
-  remoteRepository,
-  type DataRepository,
-} from "@/lib/data/repository";
+import { createLocalRepository, type DataRepository } from "@/lib/data/repository";
+import { remoteRepository } from "@/lib/data/account";
 import { fetchPublicPatient } from "@/lib/data/public";
 import { DataError } from "@/lib/data/errors";
 import { getClientId } from "@/lib/data/client-id";
@@ -55,7 +53,7 @@ import {
   sortReadingsDescending,
 } from "@/lib/glucose";
 import { DEFAULT_TIMEZONE, getZonedPresetRange } from "@/lib/timezone";
-import type { AppLocale } from "@/lib/dates";
+import { formatDateTime, type AppLocale } from "@/lib/dates";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { useProfileRealtime } from "@/hooks/use-profile-realtime";
 import type { PatientRoomEvent } from "@/lib/socket-events";
@@ -81,6 +79,7 @@ import { NotificationToggle } from "@/components/notifications/notification-togg
 import { PatientSettingsDialog } from "@/components/profile/patient-settings-dialog";
 import { ContributorReadingDialog } from "@/components/contributors/contributor-reading-dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { navigateAfterOverlayCleanup } from "@/lib/overlay-history";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -143,6 +142,7 @@ export function ProfilePage({
   const tStats = useTranslations("Stats");
   const tStatus = useTranslations("Status");
   const tExternal = useTranslations("External");
+  const tOffline = useTranslations("Offline");
   const getErrorMessage = useErrorMessage();
   const currentUserId = session?.user?.id ?? null;
 
@@ -176,6 +176,12 @@ export function ProfilePage({
   const [freshProposedIds, setFreshProposedIds] = useState<string[]>([]);
   const rangeTimezoneRef = useRef<string | null>(null);
   const welcomeShown = useRef(false);
+
+  useEffect(() => {
+    const onSynced = () => setRetryKey((key) => key + 1);
+    window.addEventListener("sukrify:synced", onSynced);
+    return () => window.removeEventListener("sukrify:synced", onSynced);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1001,6 +1007,21 @@ export function ProfilePage({
         ) : null}
       </div>
 
+      {ownerPatient?.offline ? (
+        <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-[12px] text-amber-800 dark:text-amber-200">
+          <CloudOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="flex-1">
+            {tOffline("cachedNote", {
+              time: formatDateTime(
+                ownerPatient.cachedAt ?? ownerPatient.updatedAt,
+                locale,
+                timeZone,
+              ),
+            })}
+          </span>
+        </div>
+      ) : null}
+
       {isPreview ? (
         <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-primary/15 bg-primary-soft/55 px-4 py-3 text-[12px] text-primary">
           <Eye className="h-4 w-4 shrink-0" />
@@ -1405,7 +1426,9 @@ export function ProfilePage({
             patient={ownerPatient}
             repository={repository}
             onPatientChange={handlePatientChange}
-            onPatientDeleted={() => router.push("/dashboard")}
+            onPatientDeleted={() =>
+              navigateAfterOverlayCleanup(() => router.push("/dashboard"))
+            }
           />
           <ShareDialog
             open={shareOpen}
@@ -1546,6 +1569,7 @@ function ProfileErrorState({
   const tCommon = useTranslations("Common");
   const tErrors = useTranslations("Errors");
   const tExternal = useTranslations("External");
+  const tOffline = useTranslations("Offline");
   const isPrivate = kind === "private";
   const isNotFound = kind === "not_found";
   const isForbidden = kind === "forbidden";

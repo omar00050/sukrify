@@ -60,7 +60,11 @@ describe("stats", () => {
     expect(stats.max).toBe(300);
     expect(stats.stdDev).toBeCloseTo(93.14, 1);
     expect(stats.inRangePercent).toBe(25);
-    expect(stats.gmi).toBeCloseTo(7.2568, 3);
+    // 4 readings cannot support a GMI estimate.
+    expect(stats.gmiAvailable).toBe(false);
+    expect(stats.gmi).toBe(0);
+    expect(stats.gmiReadings).toBe(4);
+    expect(stats.gmiSpanDays).toBe(4);
     expect(stats.categories).toEqual({
       veryLow: 0,
       low: 1,
@@ -74,7 +78,96 @@ describe("stats", () => {
     const stats = calculateStats([]);
     expect(stats.count).toBe(0);
     expect(stats.gmi).toBe(0);
+    expect(stats.gmiAvailable).toBe(false);
+    expect(stats.gmiReadings).toBe(0);
+    expect(stats.gmiSpanDays).toBe(0);
     expect(stats.inRangePercent).toBe(0);
+  });
+
+  it("estimates GMI only with 14 non-HI/LO readings across 14 days", () => {
+    const many = Array.from({ length: 15 }, (_, index) =>
+      reading({
+        id: `gmi-${index}`,
+        value: 120,
+        measuredAt: `2026-11-${String(index + 1).padStart(2, "0")}T08:00:00.000Z`,
+      }),
+    );
+    const stats = calculateStats(many);
+    expect(stats.gmiAvailable).toBe(true);
+    expect(stats.gmiReadings).toBe(15);
+    expect(stats.gmiSpanDays).toBe(15);
+    expect(stats.gmi).toBeCloseTo(3.31 + 0.02392 * 120, 4);
+    expect(stats.gmiExcludedHigh).toBe(0);
+    expect(stats.gmiExcludedLow).toBe(0);
+  });
+
+  it("excludes HI/LO readings from GMI and reports how many", () => {
+    const values = Array.from({ length: 14 }, (_, index) =>
+      reading({
+        id: `gmi-${index}`,
+        value: 120,
+        measuredAt: `2026-11-${String(index + 1).padStart(2, "0")}T08:00:00.000Z`,
+      }),
+    );
+    const withSpecials = [
+      ...values,
+      reading({
+        id: "hi-1",
+        value: 600,
+        special: "HI",
+        measuredAt: "2026-11-05T09:00:00.000Z",
+      }),
+      reading({
+        id: "lo-1",
+        value: 20,
+        special: "LO",
+        measuredAt: "2026-11-06T09:00:00.000Z",
+      }),
+    ];
+    const stats = calculateStats(withSpecials);
+    expect(stats.gmiAvailable).toBe(true);
+    expect(stats.gmiExcludedHigh).toBe(1);
+    expect(stats.gmiExcludedLow).toBe(1);
+    expect(stats.gmiReadings).toBe(14);
+    // The HI/LO display limits must not move the GMI value.
+    expect(stats.gmi).toBeCloseTo(3.31 + 0.02392 * 120, 4);
+  });
+
+  it("requires the readings to cover at least 14 days", () => {
+    const shortSpan = Array.from({ length: 14 }, (_, index) =>
+      reading({
+        id: `short-${index}`,
+        value: 120,
+        measuredAt: `2026-11-0${1 + Math.floor(index / 2)}T0${8 + (index % 2)}:00:00.000Z`,
+      }),
+    );
+    const stats = calculateStats(shortSpan);
+    expect(stats.gmiAvailable).toBe(false);
+    expect(stats.gmi).toBe(0);
+    expect(stats.gmiSpanDays).toBeLessThan(14);
+  });
+
+  it("does not estimate GMI from HI/LO-only days", () => {
+    const values = Array.from({ length: 14 }, (_, index) =>
+      reading({
+        id: `mix-${index}`,
+        value: 120,
+        measuredAt: `2026-11-${String(index + 1).padStart(2, "0")}T08:00:00.000Z`,
+      }),
+    );
+    const mostlySpecials = [
+      ...values.slice(0, 13),
+      reading({
+        id: "hi-2",
+        value: 600,
+        special: "HI",
+        measuredAt: "2026-11-14T08:00:00.000Z",
+      }),
+    ];
+    const stats = calculateStats(mostlySpecials);
+    expect(stats.gmiAvailable).toBe(false);
+    expect(stats.gmiReadings).toBe(13);
+    expect(stats.gmiExcludedHigh).toBe(1);
   });
 });
 

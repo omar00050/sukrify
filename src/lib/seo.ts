@@ -24,10 +24,19 @@ export function absoluteUrl(path = "/"): string {
   return new URL(path.startsWith("/") ? path : `/${path}`, `${getSiteUrl()}/`).toString();
 }
 
+/** Adds the locale prefix to an app path ("/guide" -> "/ar/guide"). */
+export function localePath(path: string, locale: AppLocale): string {
+  const suffix = path === "/" ? "" : path.startsWith("/") ? path : `/${path}`;
+  return `/${locale}${suffix}`;
+}
+
+/** Absolute, locale-prefixed URL for links, push notifications, and shares. */
+export function localizedUrl(path: string, locale: AppLocale): string {
+  return absoluteUrl(localePath(path, locale));
+}
+
 function languageUrl(path: string, locale: AppLocale): string {
-  if (locale === "ar") return absoluteUrl(path);
-  const separator = path.includes("?") ? "&" : "?";
-  return absoluteUrl(`${path}${separator}lang=en`);
+  return absoluteUrl(localePath(path, locale));
 }
 
 export function ogImageUrl(page: SeoPage, locale: AppLocale): string {
@@ -60,7 +69,7 @@ export function buildPageMetadata({
       languages: {
         ar: languageUrl(descriptor.path, "ar"),
         en: languageUrl(descriptor.path, "en"),
-        "x-default": absoluteUrl(descriptor.path),
+        "x-default": languageUrl(descriptor.path, "ar"),
       },
     },
     openGraph: {
@@ -92,9 +101,9 @@ export function buildPageMetadata({
   };
 }
 
-export function structuredData() {
+export function structuredData(locale: AppLocale = "ar") {
   const base = getSiteUrl();
-  const app = `${base}/`;
+  const localeHome = languageUrl("/", locale);
   const organization = {
     "@type": "Organization",
     "@id": `${ORGANIZATION_URL}/#organization`,
@@ -109,25 +118,25 @@ export function structuredData() {
   };
   const website = {
     "@type": "WebSite",
-    "@id": `${base}/#website`,
-    url: app,
+    "@id": `${localeHome}#website`,
+    url: localeHome,
     name: SITE_NAME,
     alternateName: SITE_NAME_AR,
-    inLanguage: ["ar", "en"],
+    inLanguage: locale,
     publisher: { "@id": `${ORGANIZATION_URL}/#organization` },
   };
   const software = {
     "@type": "SoftwareApplication",
-    "@id": `${base}/#software`,
+    "@id": `${localeHome}#software`,
     name: SITE_NAME,
     alternateName: SITE_NAME_AR,
-    url: app,
-    description: seoFor("home", "en").description,
+    url: localeHome,
+    description: seoFor("home", locale).description,
     applicationCategory: "HealthApplication",
     applicationSubCategory: "Diabetes tracking",
     operatingSystem: "Web, Android, iOS (PWA)",
     browserRequirements: "Requires JavaScript and a modern browser.",
-    inLanguage: ["ar", "en"],
+    inLanguage: locale,
     isAccessibleForFree: true,
     offers: {
       "@type": "Offer",

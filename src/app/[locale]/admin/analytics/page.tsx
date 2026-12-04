@@ -147,7 +147,10 @@ export default async function AdminAnalyticsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  if (!session?.user?.id) {
+    const locale = await getLocale();
+    redirect(`/${locale}/login`);
+  }
   if (!isAdminEmail(session.user.email)) notFound();
 
   const t = await getTranslations("AdminAnalytics");

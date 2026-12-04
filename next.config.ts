@@ -61,23 +61,23 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/profile/:path*",
+        source: "/:locale(ar|en)/profile/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }],
       },
       {
-        source: "/contribute/:path*",
+        source: "/:locale(ar|en)/contribute/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }],
       },
       {
-        source: "/dashboard/:path*",
+        source: "/:locale(ar|en)/dashboard/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
       {
-        source: "/admin/:path*",
+        source: "/:locale(ar|en)/admin/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
       {
-        source: "/settings/:path*",
+        source: "/:locale(ar|en)/settings/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
       {

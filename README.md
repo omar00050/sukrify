@@ -186,6 +186,7 @@ Invalid configuration fails fast with a message naming the variable. See [AI-REA
 - [Deployment](./docs/DEPLOYMENT.md) — Ubuntu, PM2, Nginx, HTTPS, backups, updates.
 - [User guide](https://sukrify.com/guide) — 12 sections with screenshots in Arabic and English.
 - [Site map](https://sukrify.com/sitemap) — HTML index of public pages.
+- [Roadmap](./ROADMAP.md) — what is shipped, what is in progress, and what is planned next.
 
 ## Contributing
 

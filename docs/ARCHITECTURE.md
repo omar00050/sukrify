@@ -43,6 +43,7 @@ flowchart LR
 ```text
 src/
 ├── app/                  # App Router pages and route handlers
+│   ├── [locale]/         # localized pages served at /ar/... and /en/...
 │   ├── api/              # auth, readings, patients, push, analytics, OCR
 │   ├── admin/analytics/  # admin-only first-party analytics + AI usage
 │   ├── dashboard/        # profile list and local/account mode entry
@@ -139,7 +140,7 @@ flowchart LR
 
 ## i18n, RTL, and theming
 
-- Locale is resolved by `src/i18n/request.ts` from the `sukrify_locale` cookie, then the `?lang=ar|en` query handled in `src/proxy.ts` (which also sets the cookie). Arabic is the default.
+- Every page lives under `src/app/[locale]` and is served at `/ar/...` or `/en/...` (next-intl routing with `localePrefix: "always"`). `src/proxy.ts` redirects `/` with a 307 to the saved `NEXT_LOCALE` cookie (then `Accept-Language`, else `/ar`), and keeps legacy unprefixed paths and `?lang=` URLs working with permanent 301s that preserve the path and query. Arabic is the default; Googlebot without cookies always gets `/ar`.
 - Messages live in `src/i18n/messages/{ar,en}.json`. Layout copy that is long-form (guide, legal, SEO) lives in typed `src/content` modules instead.
 - `<html lang dir>` is set per request; Tailwind logical properties (`ms-*`, `me-*`, `start/end`) keep layouts RTL-safe.
 - Theme is handled by `next-themes` (`class` strategy); brand tokens exist for light and dark in `globals.css` and `tailwind.config.ts`. Status colors are semantic and unchanged between locales.

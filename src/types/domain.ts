@@ -32,6 +32,9 @@ export interface InsulinTypeDTO {
   archived: boolean;
   proposed: boolean;
   createdAt: string;
+  clientId?: string | null;
+  /** Queued on this device, waiting to upload (account mode). */
+  pendingSync?: boolean;
 }
 
 export interface InsulinDoseDTO {
@@ -56,6 +59,11 @@ export interface ReadingDTO {
   insulinDoses: InsulinDoseDTO[];
   createdAt: string;
   updatedAt: string;
+  clientId?: string | null;
+  /** Queued on this device, waiting to upload (account mode). */
+  pendingSync?: boolean;
+  /** The server found a similar existing reading when this uploaded. */
+  duplicateWarning?: boolean;
 }
 
 export interface PatientSummary {
@@ -73,6 +81,9 @@ export interface PatientSummary {
   insulinTypes: InsulinTypeDTO[];
   createdAt: string;
   updatedAt: string;
+  /** Served from the offline cache. */
+  offline?: boolean;
+  cachedAt?: string;
 }
 
 export interface OwnerPatient extends PatientSummary {
@@ -91,6 +102,8 @@ export interface PublicPatient {
 }
 
 export interface ReadingInput {
+  /** Client-generated id for idempotent creates (offline outbox, retries). */
+  clientId?: string;
   value: number;
   special?: SpecialValue | null;
   measuredAt: string;
@@ -144,7 +157,13 @@ export interface GlucoseStats {
   max: number;
   stdDev: number;
   inRangePercent: number;
+  /** Estimated HbA1c (GMI); 0 when there is not enough data. */
   gmi: number;
+  gmiAvailable: boolean;
+  gmiReadings: number;
+  gmiExcludedHigh: number;
+  gmiExcludedLow: number;
+  gmiSpanDays: number;
   categories: Record<GlucoseStatus, number>;
 }
 

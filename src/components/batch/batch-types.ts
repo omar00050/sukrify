@@ -22,6 +22,7 @@ export type AiStatus = "idle" | "reading" | "offer" | "unavailable";
 
 export interface BatchDraft {
   id: string;
+  clientId?: string;
   source: ReadingSource;
   imageUrl: string | null;
   value: string;
@@ -125,6 +126,7 @@ export function draftToReadingInput(
     throw new Error("Draft date/time is required");
   }
   return {
+    clientId: draft.clientId,
     value: draftMgValue(draft, unit) ?? normalizeReadingValue(0, draft.special),
     special: draft.special,
     measuredAt: measured.toISOString(),

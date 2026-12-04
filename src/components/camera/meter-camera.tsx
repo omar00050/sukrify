@@ -17,7 +17,7 @@ import {
 import { toast } from "sonner";
 import { DEFAULT_CAMERA_CROP, canvasToBlob, clampRect, type NormalizedRect } from "@/lib/ocr/canvas";
 import { computeObjectFitRect, expandQuad, quadBounds, type Quad } from "@/lib/ocr/geometry";
-import { LcdWorkerClient } from "@/lib/ocr/lcd-detector";
+import { LcdWorkerClient, type LcdFrameQuality } from "@/lib/ocr/lcd-detector";
 import { decodeSevenSegmentFrame } from "@/lib/ocr/seven-segment-reader";
 import { requestServerDecode } from "@/lib/ocr/server-decode";
 import { classifyDigitCells } from "@/lib/ocr/digit-model/browser";
@@ -36,7 +36,9 @@ import {
 import { parseMeterTime } from "@/lib/ocr/meter-parser";
 import { LiveReader, type LiveSnapshot } from "@/lib/ocr/live/reader";
 import type { GrayFrame } from "@/lib/ocr/live/fusion";
-import type { LiveGuidance } from "@/lib/ocr/live/quality";
+import type { LiveGuidance, QualityGateResult } from "@/lib/ocr/live/quality";
+import { BurstSelector } from "@/lib/ocr/live/burst";
+import { measureCapturedCrop, type PhotoCaptureHandle } from "@/lib/ocr/live/capture";
 import {
   loadCameraCrop,
   loadSavedCameraId,
@@ -79,6 +81,24 @@ const LOW_RES = {
   width: { ideal: 1280 },
   height: { ideal: 720 },
 } as const;
+
+const AUTO_CAPTURE_QUAD_FRAMES = 2;
+const AUTO_CAPTURE_COOLDOWN_MS = 1500;
+const AUTO_CAPTURE_TRACK_LOST_MS = 500;
+const AUTO_CAPTURE_DIGITS_MS = 1500;
+const BURST_MAX_FRAMES = 5;
+const BURST_WINDOW_MS = 400;
+const BURST_INTERVAL_MS = 80;
+const BLURRY_WAIT_MS = 1400;
+const TAKE_PHOTO_FAST_MS = 140;
+const READING_FEEDBACK_TIMEOUT_MS = 12_000;
+
+interface CapturePayload {
+  blob: Blob;
+  ocrBlob: Blob;
+  fullBlob?: Blob;
+  quality: { sharpness: number; glare: number };
+}
 
 function prefersHighResolution(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -175,7 +195,7 @@ export function MeterCamera({
   capturedCount,
   dateFormat,
 }: {
-  onCapture: (blob: Blob, ocrBlob?: Blob, fullBlob?: Blob) => void;
+  onCapture: (blob: Blob, ocrBlob?: Blob, fullBlob?: Blob) => PhotoCaptureHandle | void;
   capturedCount: number;
   dateFormat: DateFormat;
 }) {
@@ -184,23 +204,32 @@ export function MeterCamera({
   const previewRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const detectorRef = useRef<LcdWorkerClient | null>(null);
-  const captureFrameRef = useRef<
-    (auto: boolean, corners?: Quad | null) => Promise<boolean>
-  >(async () => false);
   const readerRef = useRef<LiveReader>(new LiveReader());
   const decodeLatencyRef = useRef(0);
   const decodeIntervalRef = useRef(DECODE_MIN_INTERVAL_MS);
   const liveLogRef = useRef({ value: false, date: false });
   const lastAutoSignatureRef = useRef<string | null>(null);
+  const assumeSameSignatureRef = useRef(false);
+  const lastFrameQualityRef = useRef<LcdFrameQuality | null>(null);
+  const lastGateRef = useRef<QualityGateResult | null>(null);
+  const quadStreakRef = useRef(0);
+  const sawDigitsAtRef = useRef(0);
+  const lostTrackingAtRef = useRef<number | null>(null);
+  const lostSinceCaptureRef = useRef(false);
+  const capturedQuadRef = useRef<Quad | null>(null);
+  const captureSessionRef = useRef(0);
+  const captureSessionSeqRef = useRef(0);
+  const takePhotoPreferredRef = useRef(true);
+  const readingHandleRef = useRef<PhotoCaptureHandle | null>(null);
+  const readingTimeoutRef = useRef(0);
 
-  function resetLiveReader() {
+  function resetLiveReader(clearSignature = true) {
     readerRef.current.reset(performance.now());
     liveLogRef.current = { value: false, date: false };
-    lastAutoSignatureRef.current = null;
+    if (clearSignature) lastAutoSignatureRef.current = null;
   }
 
   const lastAutoAtRef = useRef(0);
-  const autoCaptureBusyRef = useRef(false);
   const lowStreakRef = useRef(0);
   const cameraStartTokenRef = useRef(0);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -228,6 +257,7 @@ export function MeterCamera({
   const [liveQuality, setLiveQuality] = useState(0);
   const [showTip, setShowTip] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  const [readingPending, setReadingPending] = useState(false);
   const [flash, setFlash] = useState(false);
   const [mirrored, setMirrored] = useState(false);
   const [cameraId, setCameraId] = useState<string | null>(null);
@@ -335,6 +365,16 @@ export function MeterCamera({
 
   async function startCamera(preferredDeviceId?: string | null) {
     const token = ++cameraStartTokenRef.current;
+    captureSessionSeqRef.current += 1;
+    captureSessionRef.current = 0;
+    readingHandleRef.current = null;
+    window.clearTimeout(readingTimeoutRef.current);
+    capturedQuadRef.current = null;
+    lostSinceCaptureRef.current = false;
+    assumeSameSignatureRef.current = false;
+    sawDigitsAtRef.current = 0;
+    setReadingPending(false);
+    setCapturing(false);
     setStatus("starting");
     setErrorKind("generic");
     setDetectorFailed(false);
@@ -430,6 +470,10 @@ export function MeterCamera({
     void startCamera(loadSavedCameraId());
     return () => {
       cameraStartTokenRef.current += 1;
+      captureSessionSeqRef.current += 1;
+      captureSessionRef.current = 0;
+      readingHandleRef.current = null;
+      window.clearTimeout(readingTimeoutRef.current);
       stopStream();
       detectorRef.current?.dispose();
       detectorRef.current = null;
@@ -506,7 +550,7 @@ export function MeterCamera({
     }
   }
 
-  async function fullStillBitmap(): Promise<ImageBitmap> {
+  async function tryTakePhotoBitmap(): Promise<ImageBitmap | null> {
     const video = videoRef.current;
     const track = videoTrack();
     const ImageCaptureCtor = (
@@ -517,32 +561,27 @@ export function MeterCamera({
         };
       }
     ).ImageCapture;
-    if (ImageCaptureCtor && track) {
-      const capture = new ImageCaptureCtor(track);
-      if (typeof capture.takePhoto === "function") {
-        try {
-          const blob = await capture.takePhoto();
-          const bitmap = await createImageBitmap(blob);
-          const videoAspect =
-            video && video.videoWidth > 0 ? video.videoWidth / video.videoHeight : 0;
-          const photoAspect = bitmap.width / bitmap.height;
-          if (
-            videoAspect === 0 ||
-            Math.abs(photoAspect - videoAspect) / videoAspect <= 0.08
-          ) {
-            return bitmap;
-          }
-          bitmap.close();
-        } catch {
-          // takePhoto isn't supported everywhere; use the live frame.
-        }
+    if (!ImageCaptureCtor || !track) return null;
+    const capture = new ImageCaptureCtor(track);
+    if (typeof capture.takePhoto !== "function") return null;
+    try {
+      const blob = await capture.takePhoto();
+      const bitmap = await createImageBitmap(blob);
+      const videoAspect =
+        video && video.videoWidth > 0 ? video.videoWidth / video.videoHeight : 0;
+      const photoAspect = bitmap.width / bitmap.height;
+      if (videoAspect === 0 || Math.abs(photoAspect - videoAspect) / videoAspect <= 0.08) {
+        return bitmap;
       }
-      try {
-        return await capture.grabFrame();
-      } catch {
-        // Fall back to drawing the native video frame.
-      }
+      bitmap.close();
+    } catch {
+      // takePhoto isn't supported everywhere; use the live frame.
     }
+    return null;
+  }
+
+  async function videoFrameBitmap(): Promise<ImageBitmap> {
+    const video = videoRef.current;
     if (!video || !video.videoWidth) throw new Error("Video unavailable");
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
@@ -551,6 +590,39 @@ export function MeterCamera({
     if (!context) throw new Error("Canvas unavailable");
     context.drawImage(video, 0, 0);
     return createImageBitmap(canvas);
+  }
+
+  async function fullStillBitmap(): Promise<ImageBitmap> {
+    const photo = await tryTakePhotoBitmap();
+    if (photo) return photo;
+    const track = videoTrack();
+    const ImageCaptureCtor = (
+      window as unknown as {
+        ImageCapture?: new (track: MediaStreamTrack) => {
+          grabFrame: () => Promise<ImageBitmap>;
+        };
+      }
+    ).ImageCapture;
+    if (ImageCaptureCtor && track) {
+      try {
+        return await new ImageCaptureCtor(track).grabFrame();
+      } catch {
+        // Fall back to drawing the native video frame.
+      }
+    }
+    return videoFrameBitmap();
+  }
+
+  function quadOverlap(a: Quad, b: Quad): number {
+    const first = quadBounds(a);
+    const second = quadBounds(b);
+    const left = Math.max(first.x, second.x);
+    const top = Math.max(first.y, second.y);
+    const right = Math.min(first.x + first.width, second.x + second.width);
+    const bottom = Math.min(first.y + first.height, second.y + second.height);
+    const intersection = Math.max(0, right - left) * Math.max(0, bottom - top);
+    const union = first.width * first.height + second.width * second.height - intersection;
+    return union > 0 ? intersection / union : 0;
   }
 
   async function fullImageBlob(bitmap: ImageBitmap, maxSide = 1280): Promise<Blob> {
@@ -588,10 +660,182 @@ export function MeterCamera({
     return canvasToBlob(canvas);
   }
 
-  async function captureFrame(auto: boolean, corners?: Quad | null): Promise<boolean> {
+  function deliverCapture(payload: CapturePayload): PhotoCaptureHandle | null {
+    setFlash(true);
+    window.setTimeout(() => setFlash(false), 180);
+    playCaptureFeedback();
+    const handle = onCapture(payload.blob, payload.ocrBlob, payload.fullBlob) ?? null;
+    readingHandleRef.current = handle;
+    setReadingPending(true);
+    window.clearTimeout(readingTimeoutRef.current);
+    readingTimeoutRef.current = window.setTimeout(
+      () => setReadingPending(false),
+      READING_FEEDBACK_TIMEOUT_MS,
+    );
+    handle?.whenSettled(() => {
+      if (readingHandleRef.current !== handle) return;
+      window.clearTimeout(readingTimeoutRef.current);
+      setReadingPending(false);
+    });
+    return handle;
+  }
+
+  async function captureBurstFrame(
+    quad: Quad,
+    preferTakePhoto: boolean,
+  ): Promise<{ payload: CapturePayload; usedPhoto: boolean } | null> {
+    try {
+      let bitmap: ImageBitmap;
+      let usedPhoto = false;
+      if (preferTakePhoto) {
+        const photo = await tryTakePhotoBitmap();
+        if (photo) {
+          bitmap = photo;
+          usedPhoto = true;
+        } else {
+          bitmap = await videoFrameBitmap();
+        }
+      } else {
+        bitmap = await videoFrameBitmap();
+      }
+      const fullBlob = await fullImageBlob(bitmap);
+      const detector = detectorRef.current;
+      let blob: Blob;
+      let ocrBlob: Blob;
+      if (detector) {
+        const warped = await detector.warpImage(bitmap, quad, 1000);
+        blob = warped.blob;
+        ocrBlob = warped.ocrBlob;
+      } else {
+        blob = await cropBitmap(bitmap, quadBounds(quad));
+        ocrBlob = blob;
+      }
+      const quality = await measureCapturedCrop(blob);
+      return {
+        payload: {
+          blob,
+          ocrBlob,
+          fullBlob,
+          quality: quality ?? { sharpness: 0, glare: 1 },
+        },
+        usedPhoto,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function runBurst(quad: Quad, sessionId: number) {
+    const threshold = Math.max(10, Math.round(lastGateRef.current?.thresholds.sharpness ?? 10));
+    const selector = new BurstSelector({
+      maxFrames: BURST_MAX_FRAMES,
+      windowMs: BURST_WINDOW_MS,
+      minSharpness: threshold,
+      sharpEnough: Math.round(threshold * 1.5),
+      glareMax: 0.1,
+      improvement: 1.15,
+    });
+    let bestPayload: CapturePayload | null = null;
+    let handle: PhotoCaptureHandle | null = null;
+    let sent = false;
+    const startedAt = performance.now();
+    while (captureSessionSeqRef.current === sessionId) {
+      const elapsed = performance.now() - startedAt;
+      if (elapsed > BLURRY_WAIT_MS) break;
+      const frameStarted = performance.now();
+      const frame = await captureBurstFrame(quad, takePhotoPreferredRef.current);
+      if (captureSessionSeqRef.current !== sessionId) return;
+      if (frame) {
+        if (frame.usedPhoto && performance.now() - frameStarted > TAKE_PHOTO_FAST_MS) {
+          // Full-resolution photos are too slow to burst on this device.
+          takePhotoPreferredRef.current = false;
+        }
+        const update = selector.add({
+          at: performance.now() - startedAt,
+          sharpness: frame.payload.quality.sharpness,
+          glare: frame.payload.quality.glare,
+        });
+        if (update.selected) bestPayload = frame.payload;
+        if (update.firstGood) {
+          sent = true;
+          handle = deliverCapture(frame.payload);
+        } else if (update.selected && sent && bestPayload) {
+          handle?.replace(bestPayload.blob, bestPayload.ocrBlob, bestPayload.fullBlob);
+        }
+        const burstComplete =
+          selector.state.samples >= BURST_MAX_FRAMES || elapsed >= BURST_WINDOW_MS;
+        // A good crop is used immediately; keep the 3-5 frame burst going for a
+        // clearly sharper one, and keep waiting only while everything is blurry.
+        if (selector.state.bestGood && (burstComplete || update.done)) break;
+      }
+      const wait = BURST_INTERVAL_MS - (performance.now() - frameStarted);
+      if (wait > 0) await new Promise((resolve) => window.setTimeout(resolve, wait));
+    }
+    if (!sent && bestPayload && captureSessionSeqRef.current === sessionId) {
+      deliverCapture(bestPayload);
+    }
+  }
+
+  async function startAutoCapture(quad: Quad) {
+    const sessionId = ++captureSessionSeqRef.current;
+    captureSessionRef.current = sessionId;
+    lastAutoAtRef.current = Date.now();
+    capturedQuadRef.current = quad;
+    lostSinceCaptureRef.current = false;
+    const live = readingFromSnapshot(readerRef.current.snapshot());
+    if (live?.valueConfident) lastAutoSignatureRef.current = live.signature;
+    else assumeSameSignatureRef.current = true;
+    resetLiveReader(false);
+    setLiveReading(null);
+    setLiveGuidance("searching");
+    setCapturing(true);
+    try {
+      await runBurst(quad, sessionId);
+    } catch {
+      // Burst failures fall back to the manual capture button.
+    } finally {
+      if (captureSessionSeqRef.current === sessionId) {
+        captureSessionRef.current = 0;
+        setCapturing(false);
+        lastAutoAtRef.current = Date.now();
+      }
+    }
+  }
+
+  function maybeAutoCapture() {
+    if (captureSessionRef.current !== 0) return;
+    if (manualOverrideRef.current || status !== "ready") return;
+    if (Date.now() - lastAutoAtRef.current < AUTO_CAPTURE_COOLDOWN_MS) return;
+    const quad = detectedQuadRef.current;
+    if (!quad) {
+      quadStreakRef.current = 0;
+      return;
+    }
+    quadStreakRef.current += 1;
+    if (quadStreakRef.current < AUTO_CAPTURE_QUAD_FRAMES) return;
+    const quality = lastFrameQualityRef.current;
+    if (!quality) return;
+    // A rectangle is not enough: require a recent decode that saw LCD digits.
+    if (performance.now() - sawDigitsAtRef.current > AUTO_CAPTURE_DIGITS_MS) return;
+    const motionLimit = lastGateRef.current?.thresholds.motion ?? 0.016;
+    if (quality.glare > 0.1 || quality.motion > motionLimit || quality.coverage < 0.05) {
+      return;
+    }
+    const reading = readingFromSnapshot(readerRef.current.snapshot());
+    if (reading && reading.signature === lastAutoSignatureRef.current) return;
+    const similarQuad =
+      capturedQuadRef.current !== null &&
+      !lostSinceCaptureRef.current &&
+      quadOverlap(capturedQuadRef.current, quad) >= 0.5;
+    // Same scene: wait for a stable live value (like the old flow) before
+    // shooting again. A new scene shoots immediately after one good frame.
+    if (similarQuad && !reading?.valueConfident) return;
+    void startAutoCapture(quad);
+  }
+
+  async function captureFrame(corners?: Quad | null): Promise<boolean> {
     const video = videoRef.current;
     if (!video || status !== "ready" || capturing) return false;
-    if (auto && Date.now() - lastAutoAtRef.current < 1800) return false;
     let success = false;
     setCapturing(true);
     try {
@@ -627,13 +871,12 @@ export function MeterCamera({
         blob = await cropBitmap(bitmap, crop);
         ocrBlob = blob;
       }
-      setFlash(true);
-      window.setTimeout(() => setFlash(false), 180);
-      if (auto) {
-        lastAutoAtRef.current = Date.now();
-      }
-      playCaptureFeedback();
-      onCapture(blob, ocrBlob ?? blob, fullBlob ?? undefined);
+      deliverCapture({
+        blob,
+        ocrBlob: ocrBlob ?? blob,
+        fullBlob: fullBlob ?? undefined,
+        quality: { sharpness: 0, glare: 0 },
+      });
       resetLiveReader();
       setLiveReading(null);
       setLiveGuidance("searching");
@@ -646,7 +889,6 @@ export function MeterCamera({
     }
     return success;
   }
-  captureFrameRef.current = captureFrame;
 
   useEffect(() => {
     if (status !== "ready" || !autoDetect || autoPaused) return;
@@ -680,6 +922,12 @@ export function MeterCamera({
 
     function publish(snapshot: LiveSnapshot): LiveReading | null {
       const reading = readingFromSnapshot(snapshot);
+      if (assumeSameSignatureRef.current && reading?.valueConfident) {
+        // First stable live value after a capture belongs to the captured
+        // screen; do not shoot the same reading again.
+        lastAutoSignatureRef.current = reading.signature;
+        assumeSameSignatureRef.current = false;
+      }
       setLiveReading(reading);
       setLiveGuidance(snapshot.guidance);
       setLiveQuality(snapshot.qualityScore);
@@ -699,27 +947,6 @@ export function MeterCamera({
       return reading;
     }
 
-    async function maybeAutoCapture(now: number) {
-      if (autoCaptureBusyRef.current || decoding) return;
-      const reading = readingFromSnapshot(reader.snapshot());
-      if (!reading || !reader.shouldCapture(now)) return;
-      if (reading.signature === lastAutoSignatureRef.current) return;
-      autoCaptureBusyRef.current = true;
-      const currentCorners = detectedQuadRef.current;
-      try {
-        const captured = await captureFrameRef.current(true, currentCorners);
-        if (captured) {
-          lastAutoSignatureRef.current = reading.signature;
-          reader.reset(performance.now());
-          liveLogRef.current = { value: false, date: false };
-          setLiveReading(null);
-          setLiveGuidance("searching");
-        }
-      } finally {
-        autoCaptureBusyRef.current = false;
-      }
-    }
-
     async function decodeFrame(
       gray: GrayFrame,
       sharpness: number,
@@ -737,6 +964,9 @@ export function MeterCamera({
           gray.height,
           { dateFormat, topRowOnly: kind === "top-row" },
         );
+        if (kind === "full" && result.digitLayout.value.length > 0) {
+          sawDigitsAtRef.current = performance.now();
+        }
         const verdict =
           kind === "full" ? await classifyDigitCells(result.valueCells) : null;
         if (verdict && verdict.status !== lastClassifierStatus) {
@@ -790,7 +1020,6 @@ export function MeterCamera({
         });
         const snapshot = reader.snapshot();
         publish(snapshot);
-        if (!cancelled) void maybeAutoCapture(performance.now());
       } catch {
         // A single failed live read should not interrupt tracking.
       } finally {
@@ -800,6 +1029,7 @@ export function MeterCamera({
 
     async function maybeServerAssist(now: number) {
       if (cancelled || manualOverrideRef.current) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
       if (now - lastServerAt < 333) return;
       const snapshot = reader.snapshot();
       if (snapshot.phase === "done" || snapshot.value.locked) return;
@@ -860,7 +1090,6 @@ export function MeterCamera({
         performance.now(),
       );
       publish(reader.snapshot());
-      void maybeAutoCapture(performance.now());
     }
 
     async function processFrame() {
@@ -910,6 +1139,7 @@ export function MeterCamera({
           stats.warp += result.timing.warp;
         }
         if (cancelled) return;
+        lastFrameQualityRef.current = result.quality;
         setDetectorLoading(false);
         const roundedFps = Math.round(result.fps);
         if (roundedFps !== lastFps) {
@@ -917,10 +1147,19 @@ export function MeterCamera({
           setDetectorFps(roundedFps);
         }
         if (result.corners) {
+          if (lostTrackingAtRef.current !== null) {
+            if (performance.now() - lostTrackingAtRef.current >= AUTO_CAPTURE_TRACK_LOST_MS) {
+              lostSinceCaptureRef.current = true;
+            }
+            lostTrackingAtRef.current = null;
+          }
           detectedQuadRef.current = result.corners;
           setDetectedQuad(result.corners);
           setTrackingStatus("locked");
         } else {
+          if (lostTrackingAtRef.current === null) lostTrackingAtRef.current = performance.now();
+          quadStreakRef.current = 0;
+          sawDigitsAtRef.current = 0;
           if (detectedQuadRef.current) {
             reader.reset(performance.now());
             liveLogRef.current = { value: false, date: false };
@@ -932,6 +1171,7 @@ export function MeterCamera({
         }
         if (wantDecode && result.warped && result.quality) {
           const gate = reader.observeQuality(result.quality, decoding);
+          lastGateRef.current = gate;
           setLiveGuidance(gate.guidance);
           setLiveQuality(gate.score);
           if (gate.accept) {
@@ -969,7 +1209,7 @@ export function MeterCamera({
             setShowTip(lowStreakRef.current >= 10);
           }
         }
-        void maybeAutoCapture(performance.now());
+        maybeAutoCapture();
         if (process.env.NODE_ENV === "development" && now - stats.since > 2000) {
           const frames = Math.max(1, stats.frames);
           console.info(
@@ -1101,6 +1341,12 @@ export function MeterCamera({
   }
 
   function stopCamera() {
+    captureSessionSeqRef.current += 1;
+    captureSessionRef.current = 0;
+    readingHandleRef.current = null;
+    window.clearTimeout(readingTimeoutRef.current);
+    setReadingPending(false);
+    setCapturing(false);
     stopStream();
     setStatus("stopped");
     setLiveReading(null);
@@ -1259,6 +1505,14 @@ export function MeterCamera({
                 </div>
               </div>
             ) : null}
+            {readingPending ? (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <span className="inline-flex items-center gap-2 rounded-full bg-slate-950/75 px-4 py-2 text-[11px] font-medium text-white shadow-lift backdrop-blur">
+                  <Spinner />
+                  {t("captureReading")}
+                </span>
+              </div>
+            ) : null}
           </>
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
@@ -1389,7 +1643,7 @@ export function MeterCamera({
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Button
           type="button"
-          onClick={() => void captureFrame(false)}
+          onClick={() => void captureFrame()}
           disabled={status !== "ready" || capturing}
           size="lg"
           className="min-w-40 gap-2"

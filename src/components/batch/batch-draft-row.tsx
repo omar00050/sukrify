@@ -54,9 +54,11 @@ export function BatchDraftRow({
   duplicate,
   issue,
   showIssue,
+  offline,
   onUpdate,
   onRemove,
   onRetry,
+  onTryOnline,
   onTryAi,
 }: {
   draft: BatchDraft;
@@ -66,9 +68,11 @@ export function BatchDraftRow({
   duplicate?: DuplicateInfo;
   issue: DraftIssue | null;
   showIssue: boolean;
+  offline: boolean;
   onUpdate: (patch: Partial<BatchDraft>) => void;
   onRemove: () => void;
   onRetry: () => void;
+  onTryOnline: () => void;
   onTryAi: () => void;
 }) {
   const t = useTranslations("Batch");
@@ -76,6 +80,7 @@ export function BatchDraftRow({
   const tProfile = useTranslations("Profile");
   const tContext = useTranslations("Context");
   const tOcr = useTranslations("Ocr");
+  const tOffline = useTranslations("Offline");
   const tKind = useTranslations("InsulinKind");
   const session = useSession();
   const isAdmin = Boolean(session.data?.user?.isAdmin);
@@ -307,6 +312,25 @@ export function BatchDraftRow({
           ) : null}
           {draft.dateCheck && !isProcessing ? (
             <p className="mt-2 text-[10px] leading-4 text-status-high">{t("aiCheckDateHint")}</p>
+          ) : null}
+          {offline &&
+          !isProcessing &&
+          (draft.aiCheck || draft.dateCheck || draft.warnings.length > 0) ? (
+            <p className="mt-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-[10px] leading-4 text-muted-foreground">
+              {tOffline("onlineUnavailable")}
+            </p>
+          ) : null}
+          {!offline && (draft.aiCheck || draft.dateCheck) && !isProcessing ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onTryOnline}
+              className="mt-2 h-7 gap-1 px-2 text-[9px]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              {tOffline("tryOnline")}
+            </Button>
           ) : null}
 
           {isProcessing ? (

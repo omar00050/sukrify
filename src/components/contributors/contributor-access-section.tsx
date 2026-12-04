@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import {
   Copy,
@@ -75,7 +75,7 @@ export function ContributorAccessSection({
   const code = patient.contributionCode;
   const link =
     typeof window !== "undefined" && code
-      ? `${window.location.origin}/contribute/${code}`
+      ? `${window.location.origin}/${locale}/contribute/${code}`
       : "";
 
   const load = useCallback(async () => {

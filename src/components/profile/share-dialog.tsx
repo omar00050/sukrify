@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { useTranslations } from "next-intl";
+import { Link } from "@/i18n/navigation";
+import { useLocale, useTranslations } from "next-intl";
 import { Copy, Download, LockKeyhole, QrCode, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import type { PatientSummary } from "@/types/domain";
@@ -49,6 +49,7 @@ export function ShareDialog({
   repository: DataRepository;
   onUpdated: (patient: PatientSummary) => void;
 }) {
+  const locale = useLocale();
   const t = useTranslations("Share");
   const tCommon = useTranslations("Common");
   const getErrorMessage = useErrorMessage();
@@ -56,7 +57,9 @@ export function ShareDialog({
   const [makingPublic, setMakingPublic] = useState(false);
   const isLocal = repository.mode === "local";
   const link =
-    typeof window !== "undefined" ? `${window.location.origin}/profile/${patient.id}` : "";
+    typeof window !== "undefined"
+      ? `${window.location.origin}/${locale}/profile/${patient.id}`
+      : "";
 
   useEffect(() => {
     if (!open || isLocal || !patient.isPublic) {

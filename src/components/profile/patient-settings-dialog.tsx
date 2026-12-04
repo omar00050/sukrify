@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
 import { Archive, ArchiveRestore, Pencil, Plus, Settings2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -64,6 +64,7 @@ export function PatientSettingsDialog({
   const tCommon = useTranslations("Common");
   const tKind = useTranslations("InsulinKind");
   const tDiabetes = useTranslations("DiabetesType");
+  const tOfflineTypes = useTranslations("Offline");
   const getErrorMessage = useErrorMessage();
 
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -257,6 +258,12 @@ export function PatientSettingsDialog({
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-[13px] font-medium">{type.name}</p>
                             <p className="text-[10px] text-muted-foreground">{tKind(type.kind)}</p>
+                            {type.pendingSync ? (
+                              <span className="mt-1 inline-flex items-center gap-1 text-[9px] text-muted-foreground">
+                                <span aria-hidden="true">⏳</span>
+                                {tOfflineTypes("pendingBadge")}
+                              </span>
+                            ) : null}
                           </div>
                           <Button
                             type="button"
@@ -443,13 +450,37 @@ function InsulinTypeDialog({
   const [name, setName] = useState("");
   const [kind, setKind] = useState<InsulinKind>("rapid");
   const [submitting, setSubmitting] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const initialRef = useRef<{ name: string; kind: InsulinKind } | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setName(insulinType?.name ?? "");
     setKind(insulinType?.kind ?? "rapid");
     setSubmitting(false);
+    setDiscardOpen(false);
+    initialRef.current = {
+      name: insulinType?.name ?? "",
+      kind: insulinType?.kind ?? "rapid",
+    };
   }, [open, insulinType]);
+
+  const dirty =
+    initialRef.current !== null &&
+    (name !== initialRef.current.name || kind !== initialRef.current.kind);
+
+  function handleOpenChange(next: boolean) {
+    if (next) {
+      onOpenChange(true);
+      return;
+    }
+    if (submitting) return;
+    if (dirty) {
+      setDiscardOpen(true);
+      return;
+    }
+    onOpenChange(false);
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -474,8 +505,9 @@ function InsulinTypeDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-sm">
+    <>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="sm:max-w-sm" guarded={dirty || submitting}>
         <DialogHeader>
           <DialogTitle>{mode === "edit" ? tCommon("edit") : t("addInsulin")}</DialogTitle>
         </DialogHeader>
@@ -507,7 +539,7 @@ function InsulinTypeDialog({
             </Select>
           </div>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
               {tCommon("cancel")}
             </Button>
             <Button type="submit" disabled={submitting}>
@@ -518,5 +550,18 @@ function InsulinTypeDialog({
         </form>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={discardOpen}
+      onOpenChange={setDiscardOpen}
+      title={tCommon("discardChangesTitle")}
+      description={tCommon("discardChangesDesc")}
+      confirmLabel={tCommon("discardChangesConfirm")}
+      cancelLabel={tCommon("keepEditing")}
+      onConfirm={() => {
+        setDiscardOpen(false);
+        onOpenChange(false);
+      }}
+    />
+    </>
   );
 }

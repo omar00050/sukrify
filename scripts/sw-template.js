@@ -7,7 +7,12 @@ const STATIC_CACHE = `sukrify-static-${VERSION}`;
 const PAGE_CACHE = `sukrify-pages-${VERSION}`;
 const OCR_CACHE = `sukrify-ocr-${VERSION}`;
 const MODEL_CACHE_PREFIX = "sukrify-model-";
-const OFFLINE_URL = "/offline.html";
+const OFFLINE_PAGES = {
+  ar: "/offline/ar.html",
+  en: "/offline/en.html",
+  fallback: "/offline.html",
+};
+const APP_SHELLS = ["/ar/dashboard", "/en/dashboard"];
 
 // The active model version comes from /models/models.json; model files are cached
 // under a version key so rolling back simply leaves the old cache untouched.
@@ -28,7 +33,7 @@ async function getActiveModelVersion() {
   }
   return activeModelVersion;
 }
-const APP_SHELL_URL = "/dashboard";
+const APP_SHELL_URL = "/ar/dashboard";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -45,14 +50,18 @@ self.addEventListener("install", (event) => {
         }),
       );
       const pageCache = await caches.open(PAGE_CACHE);
-      try {
-        const response = await fetch(
-          new Request(APP_SHELL_URL, { cache: "reload", credentials: "omit" }),
-        );
-        if (response.ok) await pageCache.put(APP_SHELL_URL, response);
-      } catch {
-        // The network-first page handler will retry later.
-      }
+      await Promise.allSettled(
+        APP_SHELLS.map(async (shell) => {
+          try {
+            const response = await fetch(
+              new Request(shell, { cache: "reload", credentials: "omit" }),
+            );
+            if (response.ok) await pageCache.put(shell, response);
+          } catch {
+            // The network-first page handler will retry later.
+          }
+        }),
+      );
     })(),
   );
 });
@@ -104,6 +113,18 @@ self.addEventListener("message", (event) => {
   }
 });
 
+self.addEventListener("sync", (event) => {
+  if (event.tag !== "sukrify-outbox") return;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of windows) {
+        client.postMessage({ type: "SYNC_OUTBOX" });
+      }
+    })(),
+  );
+});
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const target = event.notification.data?.url || APP_SHELL_URL;
@@ -120,13 +141,24 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
+function stripLocale(pathname) {
+  const stripped = pathname.replace(/^\/(ar|en)(?=\/|$)/, "");
+  return stripped === "" ? "/" : stripped;
+}
+
+function offlineFor(url) {
+  if (url.pathname === "/en" || url.pathname.startsWith("/en/")) return OFFLINE_PAGES.en;
+  return OFFLINE_PAGES.ar;
+}
+
 function isExcluded(url, request) {
   if (url.origin !== self.location.origin) return true;
+  const bare = stripLocale(url.pathname);
   if (
     url.pathname === "/api" ||
     url.pathname.startsWith("/api/") ||
-    url.pathname === "/profile" ||
-    url.pathname.startsWith("/profile/") ||
+    bare === "/profile" ||
+    bare.startsWith("/profile/") ||
     url.pathname.startsWith("/socket.io") ||
     url.pathname.startsWith("/__internal") ||
     url.pathname === "/sw.js" ||
@@ -150,7 +182,8 @@ function isPrecachedAsset(url) {
     url.pathname === "/favicon-32.png" ||
     url.pathname === "/apple-touch-icon.png" ||
     url.pathname.startsWith("/brand/") ||
-    url.pathname === OFFLINE_URL
+    url.pathname.startsWith("/offline/") ||
+    url.pathname === OFFLINE_PAGES.fallback
   );
 }
 
@@ -166,20 +199,23 @@ function isRuntimeOcrAsset(url) {
 
 function isCacheableNavigation(url) {
   if (!CACHEABLE_NAVIGATIONS.has(url.pathname)) return false;
-  for (const key of url.searchParams.keys()) {
-    if (key !== "lang") return false;
-  }
-  return url.searchParams.getAll("lang").length <= 1;
+  // Clean, locale-prefixed URLs only; no query strings.
+  return [...url.searchParams.keys()].length === 0;
 }
 
 function mayContainUserData(url) {
+  const bare = stripLocale(url.pathname);
   return (
-    url.pathname.startsWith("/profile") ||
-    url.pathname.startsWith("/admin") ||
-    url.pathname.startsWith("/contribute") ||
-    url.pathname === "/login" ||
-    url.pathname === "/signup" ||
-    url.pathname.startsWith("/settings")
+    bare === "/profile" ||
+    bare.startsWith("/profile/") ||
+    bare === "/admin" ||
+    bare.startsWith("/admin/") ||
+    bare === "/contribute" ||
+    bare.startsWith("/contribute/") ||
+    bare === "/login" ||
+    bare === "/signup" ||
+    bare === "/settings" ||
+    bare.startsWith("/settings/")
   );
 }
 
@@ -210,12 +246,19 @@ self.addEventListener("fetch", (event) => {
           if (cacheable) {
             const cached = await caches.match(request, { ignoreSearch: false });
             if (cached) return cached;
-            if (url.pathname === APP_SHELL_URL) {
-              const shell = await caches.match(APP_SHELL_URL);
+            if (APP_SHELLS.includes(url.pathname)) {
+              const shell = await caches.match(url.pathname);
               if (shell) return shell;
             }
           }
-          const offline = await caches.match(OFFLINE_URL);
+          if (url.pathname === "/" || url.pathname === "/dashboard") {
+            // Installed app launched on the bare start URL while offline.
+            const shell =
+              (await caches.match("/ar/dashboard")) || (await caches.match("/en/dashboard"));
+            if (shell) return shell;
+          }
+          const offline =
+            (await caches.match(offlineFor(url))) || (await caches.match(OFFLINE_PAGES.fallback));
           if (offline) return offline;
           try {
             return await fetch(request);
@@ -233,7 +276,30 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname === "/models/models.json") return;
+  if (url.pathname === "/models/models.json") {
+    // Network-first with a cache fallback so the digit model can load after an
+    // offline reload once the camera was used online.
+    event.respondWith(
+      (async () => {
+        const cached = await caches.match(request);
+        try {
+          const response = await fetch(request);
+          if (response.ok) {
+            const cache = await caches.open(OCR_CACHE);
+            await cache.put(request, response.clone());
+          }
+          return response;
+        } catch {
+          if (cached) return cached;
+          return new Response("{}", {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+      })(),
+    );
+    return;
+  }
   if (url.pathname.startsWith("/models/")) {
     event.respondWith(
       (async () => {
@@ -293,7 +359,8 @@ self.addEventListener("fetch", (event) => {
           return response;
         } catch {
           return (
-            (await caches.match(OFFLINE_URL)) ||
+            (await caches.match(offlineFor(url))) ||
+            (await caches.match(OFFLINE_PAGES.fallback)) ||
             new Response("", { status: 504, statusText: "Offline" })
           );
         }

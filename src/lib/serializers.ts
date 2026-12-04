@@ -14,6 +14,7 @@ import type {
 
 export const insulinTypeSelect = {
   id: true,
+  clientId: true,
   patientId: true,
   name: true,
   kind: true,
@@ -63,6 +64,7 @@ export function toInsulinTypeDTO(type: InsulinTypeRecord): InsulinTypeDTO {
     archived: type.archived,
     proposed: type.proposed,
     createdAt: type.createdAt.toISOString(),
+    clientId: type.clientId,
   };
 }
 
@@ -93,6 +95,7 @@ export function toReadingDTO(reading: ReadingRecord): ReadingDTO {
     insulinDoses,
     createdAt: reading.createdAt.toISOString(),
     updatedAt: reading.updatedAt.toISOString(),
+    clientId: reading.clientId,
   };
 }
 

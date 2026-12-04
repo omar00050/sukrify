@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { useTranslations } from "next-intl";
+import { useRouter } from "@/i18n/navigation";
+import { Link } from "@/i18n/navigation";
+import { useLocale, useTranslations } from "next-intl";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   ArrowLeft,
   Cloud,
+  CloudOff,
   DatabaseBackup,
   HeartHandshake,
   LockKeyhole,
@@ -19,13 +20,16 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { PatientSummary } from "@/types/domain";
-import { createLocalRepository, remoteRepository, type DataRepository } from "@/lib/data/repository";
+import { createLocalRepository, type DataRepository } from "@/lib/data/repository";
+import { remoteRepository } from "@/lib/data/account";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { activeInsulinTypes } from "@/lib/insulin";
+import { formatDateTime, type AppLocale } from "@/lib/dates";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PatientFormDialog } from "@/components/patients/patient-form-dialog";
+import { navigateAfterOverlayCleanup } from "@/lib/overlay-history";
 import { MigrationCard } from "@/components/migration/migration-card";
 import { InstallBanner } from "@/components/pwa/install-banner";
 import { PushPrompt } from "@/components/notifications/push-prompt";
@@ -34,6 +38,8 @@ export function DashboardPage() {
   const { data: session, status } = useSession();
   const t = useTranslations("Dashboard");
   const tCommon = useTranslations("Common");
+  const tOffline = useTranslations("Offline");
+  const locale = useLocale() as AppLocale;
   const tNav = useTranslations("Nav");
   const tPatient = useTranslations("Patient");
   const tDiabetes = useTranslations("DiabetesType");
@@ -70,6 +76,12 @@ export function DashboardPage() {
       setLoading(false);
     }
   }, [repository, getErrorMessage]);
+
+  useEffect(() => {
+    const onSynced = () => setReloadKey((key) => key + 1);
+    window.addEventListener("sukrify:synced", onSynced);
+    return () => window.removeEventListener("sukrify:synced", onSynced);
+  }, []);
 
   useEffect(() => {
     if (status === "loading") return;
@@ -111,6 +123,23 @@ export function DashboardPage() {
           {t("newPatient")}
         </Button>
       </div>
+
+      {patients.some((patient) => patient.offline) ||
+      contributedPatients.some((patient) => patient.offline) ? (
+        <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-[12px] text-amber-800 dark:text-amber-200">
+          <CloudOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="flex-1">
+            {tOffline("cachedNote", {
+              time: formatDateTime(
+                patients.find((patient) => patient.cachedAt)?.cachedAt ??
+                  contributedPatients.find((patient) => patient.cachedAt)?.cachedAt ??
+                  new Date().toISOString(),
+                locale,
+              ),
+            })}
+          </span>
+        </div>
+      ) : null}
 
       <div className="mt-7 space-y-4">
         <InstallBanner />
@@ -314,7 +343,9 @@ export function DashboardPage() {
         onOpenChange={setDialogOpen}
         repository={repository}
         mode="create"
-        onSaved={(patient) => router.push(`/profile/${patient.id}`)}
+        onSaved={(patient) =>
+          navigateAfterOverlayCleanup(() => router.push(`/profile/${patient.id}`))
+        }
       />
     </div>
   );

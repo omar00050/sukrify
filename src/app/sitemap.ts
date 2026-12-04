@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
-import { SEO_CONTENT, SEO_PAGES, type SeoPage } from "@/content/seo";
-import { absoluteUrl } from "@/lib/seo";
+import { INDEXABLE_SEO_PAGES, SEO_CONTENT, type SeoPage } from "@/content/seo";
+import { absoluteUrl, localePath } from "@/lib/seo";
+import type { AppLocale } from "@/lib/dates";
 
 const PRIORITY: Record<SeoPage, number> = {
   home: 1,
@@ -24,41 +25,27 @@ const CHANGE_FREQUENCY: Record<SeoPage, "weekly" | "monthly" | "yearly"> = {
   signup: "monthly",
 };
 
-function languageUrls(path: string) {
-  const ar = absoluteUrl(path);
-  const en = absoluteUrl(`${path}${path.includes("?") ? "&" : "?"}lang=en`);
-  return { ar, en, xDefault: ar };
-}
+const LOCALES: AppLocale[] = ["ar", "en"];
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const lastModified = new Date();
 
-  return SEO_PAGES.flatMap((page) => {
+  return INDEXABLE_SEO_PAGES.flatMap((page) => {
     const path = SEO_CONTENT[page].ar.path;
-    const urls = languageUrls(path);
     const alternates = {
       languages: {
-        ar: urls.ar,
-        en: urls.en,
-        "x-default": urls.xDefault,
+        ar: absoluteUrl(localePath(path, "ar")),
+        en: absoluteUrl(localePath(path, "en")),
+        "x-default": absoluteUrl(localePath(path, "ar")),
       },
     };
 
-    return [
-      {
-        url: urls.ar,
-        lastModified,
-        changeFrequency: CHANGE_FREQUENCY[page],
-        priority: PRIORITY[page],
-        alternates,
-      },
-      {
-        url: urls.en,
-        lastModified,
-        changeFrequency: CHANGE_FREQUENCY[page],
-        priority: PRIORITY[page],
-        alternates,
-      },
-    ];
+    return LOCALES.map((locale) => ({
+      url: absoluteUrl(localePath(path, locale)),
+      lastModified,
+      changeFrequency: CHANGE_FREQUENCY[page],
+      priority: PRIORITY[page],
+      alternates,
+    }));
   });
 }

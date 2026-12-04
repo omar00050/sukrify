@@ -65,7 +65,11 @@
     "no": "No",
     "showPassword": "Show password",
     "hidePassword": "Hide password",
-    "moreActions": "More"
+    "moreActions": "More",
+    "discardChangesTitle": "Discard changes?",
+    "discardChangesDesc": "You have unsaved changes. If you leave now, they will be lost.",
+    "discardChangesConfirm": "Discard",
+    "keepEditing": "Keep editing"
   },
   "Nav": {
     "openMenu": "Open menu",
@@ -392,10 +396,13 @@
     "count": "Readings",
     "stdDev": "Standard deviation",
     "tir": "Time in range",
-    "gmi": "GMI",
-    "estimatedA1c": "Estimated A1c",
-    "gmiNote": "GMI is estimated from mean glucose and needs enough readings to be meaningful.",
-    "gmiInsufficient": "Few readings — this estimate is rough.",
+    "gmi": "Estimated HbA1c (GMI)",
+    "gmiNote": "Estimated from your meter readings over roughly the last 3 months. It is not a lab result, not a diagnosis, and not a substitute for an HbA1c lab test — talk to your treating doctor.",
+    "gmiSource": "From meter readings — estimate only, not a lab test.",
+    "gmiNotEnough": "Not enough readings to estimate",
+    "gmiMinimumHint": "Needs at least 14 readings across 14 days.",
+    "gmiExcludedHigh": "{count, plural, one {# HI reading not included} other {# HI readings not included}}",
+    "gmiExcludedLow": "{count, plural, one {# LO reading not included} other {# LO readings not included}}",
     "noData": "Not enough data in this period.",
     "ofReadings": "of readings",
     "readingsSuffix": "readings",
@@ -404,7 +411,7 @@
     "referenceTargets": "Reference targets",
     "fastingTarget": "Fasting / before meal: 80–130 mg/dL",
     "afterMealTarget": "After meal: below 180 mg/dL",
-    "specialStatNote": "HI and LO values are counted at the 600 and 20 mg/dL display limits."
+    "specialStatNote": "HI and LO values are counted at the 600 and 20 mg/dL display limits in averages and ranges, but are excluded from the GMI estimate."
   },
   "Charts": {
     "glucoseTitle": "Glucose trend",
@@ -578,6 +585,7 @@
     "liveMoveCloser": "Move closer",
     "liveAvoidReflection": "Avoid reflection",
     "liveReading": "Processing… hold your hand steady",
+    "captureReading": "Reading…",
     "liveReady": "Ready",
     "liveQuality": "Frame quality",
     "aiAdminTrace": "AI provider trace",
@@ -652,6 +660,24 @@
     "payloadTooLarge": "The request is too large. Try smaller batches.",
     "offline": "You're offline."
   },
+  "Offline": {
+    "title": "You're offline.",
+    "queueNote": "Readings will upload when you're back online.",
+    "pending": "{count, plural, =0 {No pending changes} one {# pending change} other {# pending changes}}",
+    "needsReview": "{count, plural, one {# change needs attention} other {# changes need attention}}",
+    "retry": "Retry now",
+    "savedLocally": "Saved on this device, will upload when online.",
+    "pendingBadge": "Waiting to upload",
+    "cachedNote": "Offline · last updated {time}",
+    "duplicateWarning": "A similar reading already exists — review it.",
+    "duplicatesFound": "{count, plural, one {# similar reading found — review it.} other {# similar readings found — review them.}}",
+    "syncError": "Some changes couldn't upload: {reason}",
+    "tryOnline": "Try again online",
+    "onlineUnavailable": "Online reading is not available offline; check the values or enter them manually.",
+    "signOutTitle": "Unsynced changes",
+    "signOutDesc": "{count, plural, one {# change hasn't uploaded yet. Sign out anyway?} other {# changes haven't uploaded yet. Sign out anyway?}}",
+    "signOutConfirm": "Sign out anyway"
+  },
   "Footer": {
     "tagline": "Calm tracking. Privacy first.",
     "disclaimer": "Sukrify is a tracking tool and is not a substitute for medical advice.",
@@ -700,7 +726,7 @@
     "page": "Page {page} of {total}",
     "noReadings": "No readings in this period.",
     "disclaimer": "This report is a tracking tool, not medical advice.",
-    "gmi": "GMI",
+    "gmi": "Estimated HbA1c (GMI)",
     "average": "Average",
     "count": "Readings",
     "tir": "In range",

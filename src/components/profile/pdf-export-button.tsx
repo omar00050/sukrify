@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
 import type { DateRange, GlucoseStatus, GlucoseUnit, ReadingDTO } from "@/types/domain";
-import { STATUS_ORDER, toDisplayGlucose } from "@/lib/glucose";
+import { STATUS_ORDER, calculateStats, toDisplayGlucose } from "@/lib/glucose";
 import { formatDate, formatDateTime, type AppLocale } from "@/lib/dates";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -94,6 +94,7 @@ export function PdfExportButton({
         fetchAsDataUrl("/brand/logo-en-light@2x.png"),
       ]);
 
+      const stats = calculateStats(readings);
       const statusLabels = STATUS_ORDER.reduce(
         (accumulator, status) => {
           accumulator[status] = tStatus(status);
@@ -132,6 +133,17 @@ export function PdfExportButton({
             tir: tStats("tir"),
             gmi: tStats("gmi"),
             gmiNote: tStats("gmiNote"),
+            gmiSource: tStats("gmiSource"),
+            gmiNotEnough: tStats("gmiNotEnough"),
+            gmiMinimumHint: tStats("gmiMinimumHint"),
+            gmiExcludedHigh:
+              stats.gmiExcludedHigh > 0
+                ? tStats("gmiExcludedHigh", { count: stats.gmiExcludedHigh })
+                : null,
+            gmiExcludedLow:
+              stats.gmiExcludedLow > 0
+                ? tStats("gmiExcludedLow", { count: stats.gmiExcludedLow })
+                : null,
             tirTitle: tCharts("timeInRangeTitle"),
             chartTitle: tCharts("glucoseTitle"),
             readingsTitle: t("readingsTitle"),

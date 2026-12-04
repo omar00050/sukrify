@@ -13,6 +13,9 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function HomePage() {
   const session = await auth();
-  if (session?.user?.id) redirect("/dashboard");
+  if (session?.user?.id) {
+    const locale = (await getLocale()) as AppLocale;
+    redirect(`/${locale}/dashboard`);
+  }
   return <LandingPage />;
 }

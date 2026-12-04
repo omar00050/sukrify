@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import type { DataRepository } from "@/lib/data/repository";
@@ -16,6 +16,7 @@ import { patientInputSchema } from "@/lib/validation";
 import { DEFAULT_TIMEZONE } from "@/lib/timezone";
 import { TimezoneSelect } from "@/components/patients/timezone-select";
 import { useErrorMessage } from "@/hooks/use-error-message";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -71,18 +72,59 @@ export function PatientFormDialog({
   const [dateFormat, setDateFormatState] = useState<DateFormat>("MD");
   const [isPublic, setIsPublic] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const initialSignatureRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setFullName(patient?.fullName ?? "");
-    setDisplayName(patient?.displayName ?? "");
-    setBirthYear(patient?.birthYear ? String(patient.birthYear) : "");
-    setDiabetesType(patient?.diabetesType ?? NO_DIABETES);
-    setPreferredUnit(patient?.preferredUnit ?? "mg/dL");
-    setTimezone(patient?.timezone ?? DEFAULT_TIMEZONE);
-    setDateFormatState(patient?.dateFormat ?? "MD");
-    setIsPublic(patient?.isPublic ?? false);
+    const next = {
+      fullName: patient?.fullName ?? "",
+      displayName: patient?.displayName ?? "",
+      birthYear: patient?.birthYear ? String(patient.birthYear) : "",
+      diabetesType: patient?.diabetesType ?? NO_DIABETES,
+      preferredUnit: patient?.preferredUnit ?? "mg/dL",
+      timezone: patient?.timezone ?? DEFAULT_TIMEZONE,
+      dateFormat: patient?.dateFormat ?? "MD",
+      isPublic: patient?.isPublic ?? false,
+    };
+    setFullName(next.fullName);
+    setDisplayName(next.displayName);
+    setBirthYear(next.birthYear);
+    setDiabetesType(next.diabetesType);
+    setPreferredUnit(next.preferredUnit);
+    setTimezone(next.timezone);
+    setDateFormatState(next.dateFormat);
+    setIsPublic(next.isPublic);
+    setDiscardOpen(false);
+    initialSignatureRef.current = JSON.stringify(next);
   }, [open, patient]);
+
+  const dirty =
+    initialSignatureRef.current !== null &&
+    initialSignatureRef.current !==
+      JSON.stringify({
+        fullName,
+        displayName,
+        birthYear,
+        diabetesType,
+        preferredUnit,
+        timezone,
+        dateFormat,
+        isPublic,
+      });
+
+  function handleOpenChange(next: boolean) {
+    if (next) {
+      onOpenChange(true);
+      return;
+    }
+    if (submitting) return;
+    if (dirty) {
+      setDiscardOpen(true);
+      return;
+    }
+    onOpenChange(false);
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -122,8 +164,9 @@ export function PatientFormDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+    <>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="sm:max-w-lg" guarded={dirty || submitting}>
         <DialogHeader>
           <DialogTitle>{mode === "create" ? t("createTitle") : t("editTitle")}</DialogTitle>
           <DialogDescription>
@@ -248,7 +291,7 @@ export function PatientFormDialog({
           ) : null}
 
           <DialogFooter className="pt-1">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
               {tCommon("cancel")}
             </Button>
             <Button type="submit" disabled={submitting}>
@@ -259,5 +302,18 @@ export function PatientFormDialog({
         </form>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={discardOpen}
+      onOpenChange={setDiscardOpen}
+      title={tCommon("discardChangesTitle")}
+      description={tCommon("discardChangesDesc")}
+      confirmLabel={tCommon("discardChangesConfirm")}
+      cancelLabel={tCommon("keepEditing")}
+      onConfirm={() => {
+        setDiscardOpen(false);
+        onOpenChange(false);
+      }}
+    />
+    </>
   );
 }

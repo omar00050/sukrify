@@ -2,14 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
 import type { OwnerPatient } from "@/types/domain";
-import {
-  createLocalRepository,
-  remoteRepository,
-  type DataRepository,
-} from "@/lib/data/repository";
+import { createLocalRepository, type DataRepository } from "@/lib/data/repository";
+import { remoteRepository } from "@/lib/data/account";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LogoMark } from "@/components/brand/logo";

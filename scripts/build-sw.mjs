@@ -9,7 +9,7 @@ const nextStatic = path.join(root, ".next", "static");
 const publicDir = path.join(root, "public");
 const templatePath = path.join(root, "scripts", "sw-template.js");
 // Bump when the fetch behavior changes so installed phones pick up the fix.
-const SW_REVISION = 3;
+const SW_REVISION = 5;
 const outputPath = path.join(publicDir, "sw.js");
 
 async function walk(dir) {
@@ -53,6 +53,8 @@ const publicAssets = [
   "/brand/logo-mark@2x.png",
   "/icons/badge-72.png",
   "/offline.html",
+  "/offline/ar.html",
+  "/offline/en.html",
   "/fonts/IBMPlexSansArabic-Regular.ttf",
   "/fonts/IBMPlexSansArabic-Medium.ttf",
   "/fonts/IBMPlexSansArabic-SemiBold.ttf",

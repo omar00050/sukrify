@@ -1,9 +1,10 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
 import { Check, ChevronsUpDown, UserRound, UsersRound } from "lucide-react";
 import type { PatientSummary } from "@/types/domain";
+import { navigateAfterOverlayCleanup } from "@/lib/overlay-history";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -45,7 +46,9 @@ export function PatientSwitcher({
         {patients.map((patient) => (
           <DropdownMenuItem
             key={patient.id}
-            onSelect={() => router.push(`/profile/${patient.id}`)}
+            onSelect={() =>
+              navigateAfterOverlayCleanup(() => router.push(`/profile/${patient.id}`))
+            }
             className="gap-2.5"
           >
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary-soft text-[11px] font-semibold text-primary">
@@ -56,7 +59,10 @@ export function PatientSwitcher({
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => router.push("/dashboard")} className="gap-2.5">
+        <DropdownMenuItem
+          onSelect={() => navigateAfterOverlayCleanup(() => router.push("/dashboard"))}
+          className="gap-2.5"
+        >
           <UserRound />
           {t("title")}
         </DropdownMenuItem>

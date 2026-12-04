@@ -57,6 +57,7 @@ model Patient {
 
 model InsulinType {
   id        String        @id @default(cuid())
+  clientId  String?
   patientId String
   patient   Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
   name      String
@@ -67,11 +68,13 @@ model InsulinType {
   createdAt DateTime      @default(now())
 
   @@unique([patientId, name])
+  @@unique([patientId, clientId])
   @@index([patientId])
 }
 
 model Reading {
   id           String        @id @default(cuid())
+  clientId     String?
   patientId    String
   patient      Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
   value        Int
@@ -87,6 +90,7 @@ model Reading {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
+  @@unique([patientId, clientId])
   @@index([patientId, measuredAt])
   @@index([patientId, externalStatus])
   @@index([addedById])

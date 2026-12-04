@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
 import { nanoid } from "nanoid";
 import {
@@ -50,8 +50,14 @@ import { MeterCamera } from "@/components/camera/meter-camera";
 import { ImageCropDialog } from "@/components/ocr/image-crop-dialog";
 import { OcrDiagnosticsPanel } from "@/components/ocr/ocr-diagnostics-panel";
 import { recordOcrDiagnostic } from "@/lib/ocr/diagnostics";
+import { useBackGuard } from "@/hooks/use-back-to-close";
+import { navigateAfterOverlayCleanup } from "@/lib/overlay-history";
+import type { PhotoCaptureHandle } from "@/lib/ocr/live/capture";
+import { clearBatchDrafts, loadBatchDrafts, saveBatchDrafts } from "@/lib/offline/drafts";
+import { newClientId } from "@/lib/offline/outbox";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -117,6 +123,7 @@ export function BatchWorkspace({
   const t = useTranslations("Batch");
   const tCommon = useTranslations("Common");
   const tOcr = useTranslations("Ocr");
+  const tOffline = useTranslations("Offline");
   const getErrorMessage = useErrorMessage();
   const router = useRouter();
   const unit: GlucoseUnit = patient.preferredUnit;
@@ -130,6 +137,9 @@ export function BatchWorkspace({
   const [cropQueue, setCropQueue] = useState<CopiedPhoto[]>([]);
   const [cropIndex, setCropIndex] = useState(0);
   const [aiTips, setAiTips] = useState<{ ids: string[]; scope: "single" | "all" } | null>(null);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [online, setOnline] = useState(true);
+  useBackGuard(drafts.length > 0, () => setLeaveConfirmOpen(true));
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const queueRef = useRef<PhotoJob[]>([]);
@@ -139,6 +149,11 @@ export function BatchWorkspace({
   const ocrBlobsRef = useRef(new Map<string, Blob>());
   const fullBlobsRef = useRef(new Map<string, Blob | undefined>());
   const imageUrlsRef = useRef(new Set<string>());
+  const imageUrlByIdRef = useRef(new Map<string, string>());
+  const jobSeqRef = useRef(new Map<string, number>());
+  const serverAbortRef = useRef(new Map<string, AbortController>());
+  const captureSettledRef = useRef(new Set<string>());
+  const captureListenersRef = useRef(new Map<string, Array<() => void>>());
   const aiQueueRef = useRef<PhotoJob[]>([]);
   const aiRunningRef = useRef(0);
   const paidQueueRef = useRef<string[]>([]);
@@ -146,6 +161,17 @@ export function BatchWorkspace({
   const aiAbortRef = useRef<AbortController | null>(null);
   const aiTipShownRef = useRef(new Set<string>());
   const [sampleSharing, setSampleSharing] = useState(false);
+
+  useEffect(() => {
+    const syncOnlineState = () => setOnline(window.navigator.onLine);
+    syncOnlineState();
+    window.addEventListener("online", syncOnlineState);
+    window.addEventListener("offline", syncOnlineState);
+    return () => {
+      window.removeEventListener("online", syncOnlineState);
+      window.removeEventListener("offline", syncOnlineState);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -169,6 +195,11 @@ export function BatchWorkspace({
       aiQueueRef.current = [];
       paidQueueRef.current = [];
       aiAbortRef.current?.abort();
+      for (const controller of serverAbortRef.current.values()) controller.abort();
+      serverAbortRef.current.clear();
+      captureSettledRef.current.clear();
+      captureListenersRef.current.clear();
+      imageUrlByIdRef.current.clear();
       for (const url of imageUrlsRef.current) URL.revokeObjectURL(url);
       imageUrlsRef.current.clear();
       blobsRef.current.clear();
@@ -176,6 +207,80 @@ export function BatchWorkspace({
       fullBlobsRef.current.clear();
     };
   }, []);
+
+  const draftsRestoredRef = useRef(false);
+
+  useEffect(() => {
+    draftsRestoredRef.current = false;
+    let active = true;
+    void loadBatchDrafts(patient.id).then((stored) => {
+      if (!active) {
+        draftsRestoredRef.current = true;
+        return;
+      }
+      if (stored) {
+        const restored: BatchDraft[] = [];
+        const queued: PhotoJob[] = [];
+        for (const row of stored.rows) {
+          const url = row.blob ? URL.createObjectURL(row.blob) : null;
+          if (url) imageUrlsRef.current.add(url);
+          if (row.blob) blobsRef.current.set(row.draft.id, row.blob);
+          if (row.ocrBlob) ocrBlobsRef.current.set(row.draft.id, row.ocrBlob);
+          if (row.fullBlob) fullBlobsRef.current.set(row.draft.id, row.fullBlob);
+          const ocrStatus =
+            row.draft.source === "manual" || row.draft.ocrStatus === "ready"
+              ? "ready"
+              : "queued";
+          restored.push({
+            ...row.draft,
+            imageUrl: url,
+            ocrStatus,
+            aiStatus: row.draft.aiStatus === "reading" ? "idle" : row.draft.aiStatus,
+          });
+          if (ocrStatus === "queued") {
+            queued.push({
+              id: row.draft.id,
+              blob: row.blob ?? new Blob(),
+              ocrBlob: row.ocrBlob,
+              fullBlob: row.fullBlob,
+            });
+          }
+        }
+        if (restored.length > 0) {
+          setDrafts((current) => (current.length > 0 ? [...restored, ...current] : restored));
+          queueRef.current.push(...queued);
+          if (queued.length > 0) void processQueue();
+        }
+      }
+      draftsRestoredRef.current = true;
+    });
+    return () => {
+      active = false;
+    };
+    // Restore once per patient; processQueue is a stable function declaration.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patient.id]);
+
+  useEffect(() => {
+    if (!draftsRestoredRef.current) return;
+    const timer = window.setTimeout(() => {
+      const rows = drafts.flatMap((draft) => {
+        const { imageUrl: _imageUrl, ...rest } = draft;
+        const blob = blobsRef.current.get(draft.id);
+        if (!blob && draft.source !== "manual") return [];
+        return [
+          {
+            draft: { ...rest, ocrStatus: rest.ocrStatus },
+            blob,
+            ocrBlob: ocrBlobsRef.current.get(draft.id),
+            fullBlob: fullBlobsRef.current.get(draft.id),
+          },
+        ];
+      });
+      void saveBatchDrafts(patient.id, rows);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [drafts, patient.id]);
 
   const updateDraft = useCallback((id: string, patch: Partial<BatchDraft>) => {
     setDrafts((current) =>
@@ -456,12 +561,27 @@ export function BatchWorkspace({
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function leaveBatch() {
+    if (drafts.length > 0) {
+      setLeaveConfirmOpen(true);
+      return;
+    }
+    router.push(`/profile/${patient.id}`);
+  }
+
   async function processQueue() {
     if (runningRef.current) return;
     runningRef.current = true;
     try {
       while (mountedRef.current && queueRef.current.length > 0) {
         const job = queueRef.current.shift()!;
+        const version = jobSeqRef.current.get(job.id) ?? 0;
+        const abort = new AbortController();
+        serverAbortRef.current.set(job.id, abort);
+        const stale = () => !mountedRef.current || jobSeqRef.current.get(job.id) !== version;
+        const releaseAbort = () => {
+          if (serverAbortRef.current.get(job.id) === abort) serverAbortRef.current.delete(job.id);
+        };
         updateDraft(job.id, { ocrStatus: "processing" });
         let extraction: ReadingExtraction | null = null;
         const extractionStarted = performance.now();
@@ -503,18 +623,23 @@ export function BatchWorkspace({
           });
         }
         if (!mountedRef.current) return;
+        if (stale()) {
+          releaseAbort();
+          continue;
+        }
         const online = typeof navigator !== "undefined" && navigator.onLine;
         const deviceNeeds = !extraction || extractionNeedsAi(extraction);
         reportOnDeviceResult(patient.id, extraction ? !deviceNeeds : false);
 
         let serverReading: Awaited<ReturnType<typeof requestServerDecode>>["reading"] = null;
-        if (deviceNeeds) {
+        if (deviceNeeds && online) {
           const crop = job.ocrBlob ?? job.blob;
           const serverStarted = performance.now();
           const cropResult = await requestServerDecode({
             blob: crop,
             mode: "crop",
             dateFormat: patient.dateFormat,
+            signal: abort.signal,
           });
           recordOcrDiagnostic({
             stage: "server",
@@ -540,6 +665,7 @@ export function BatchWorkspace({
               blob: job.fullBlob,
               mode: "full",
               dateFormat: patient.dateFormat,
+              signal: abort.signal,
             });
             recordOcrDiagnostic({
               stage: "server",
@@ -559,6 +685,10 @@ export function BatchWorkspace({
           }
         }
         if (!mountedRef.current) return;
+        if (stale()) {
+          releaseAbort();
+          continue;
+        }
 
         const warnings = new Set<OcrWarning>(extraction?.warnings ?? []);
         const deviceValueConfident = Boolean(
@@ -712,6 +842,8 @@ export function BatchWorkspace({
             !measuredAtLocal,
         };
         updateDraft(job.id, patch);
+        releaseAbort();
+        settleCapture(job.id);
         if (needsAiAfter && online) {
           const numericValue = special ? null : Number(value);
           const deviceHint =
@@ -732,7 +864,66 @@ export function BatchWorkspace({
     }
   }
 
-  function addPhoto(blob: Blob, source: "camera" | "upload", ocrBlob: Blob = blob, fullBlob?: Blob) {
+  function settleCapture(id: string) {
+    if (captureSettledRef.current.has(id)) return;
+    captureSettledRef.current.add(id);
+    const listeners = captureListenersRef.current.get(id);
+    captureListenersRef.current.delete(id);
+    listeners?.forEach((listener) => listener());
+  }
+
+  function replacePhoto(id: string, blob: Blob, ocrBlob?: Blob, fullBlob?: Blob) {
+    if (!mountedRef.current) return;
+    if (captureSettledRef.current.has(id)) return;
+    if (!blobsRef.current.has(id)) return;
+    recordOcrDiagnostic({
+      stage: "input",
+      message: "photo replaced by sharper burst frame",
+      meta: { sizeKb: Math.round(blob.size / 1024) },
+    });
+    jobSeqRef.current.set(id, (jobSeqRef.current.get(id) ?? 0) + 1);
+    serverAbortRef.current.get(id)?.abort();
+    serverAbortRef.current.delete(id);
+    blobsRef.current.set(id, blob);
+    ocrBlobsRef.current.set(id, ocrBlob ?? blob);
+    fullBlobsRef.current.set(id, fullBlob);
+    const previousUrl = imageUrlByIdRef.current.get(id);
+    if (previousUrl) {
+      URL.revokeObjectURL(previousUrl);
+      imageUrlsRef.current.delete(previousUrl);
+    }
+    const imageUrl = URL.createObjectURL(blob);
+    imageUrlsRef.current.add(imageUrl);
+    imageUrlByIdRef.current.set(id, imageUrl);
+    queueRef.current = queueRef.current.filter((job) => job.id !== id);
+    queueRef.current.push({ id, blob, ocrBlob: ocrBlob ?? blob, fullBlob });
+    setDrafts((current) =>
+      current.map((draft) =>
+        draft.id === id
+          ? {
+              ...draft,
+              imageUrl,
+              ocrStatus: "queued",
+              confidence: null,
+              warnings: [],
+              aiStatus: "idle",
+              aiAssisted: false,
+              aiCheck: false,
+              dateCheck: false,
+              expanded: false,
+            }
+          : draft,
+      ),
+    );
+    void processQueue();
+  }
+
+  function addPhoto(
+    blob: Blob,
+    source: "camera" | "upload",
+    ocrBlob: Blob = blob,
+    fullBlob?: Blob,
+  ): PhotoCaptureHandle {
     const id = nanoid(12);
     recordOcrDiagnostic({
       stage: "input",
@@ -741,11 +932,13 @@ export function BatchWorkspace({
     });
     const imageUrl = URL.createObjectURL(blob);
     imageUrlsRef.current.add(imageUrl);
+    imageUrlByIdRef.current.set(id, imageUrl);
     blobsRef.current.set(id, blob);
     ocrBlobsRef.current.set(id, ocrBlob);
     fullBlobsRef.current.set(id, fullBlob);
     const draft: BatchDraft = {
       id,
+      clientId: newClientId(),
       source,
       imageUrl,
       value: "",
@@ -773,11 +966,25 @@ export function BatchWorkspace({
     setDrafts((current) => [...current, draft]);
     queueRef.current.push({ id, blob, ocrBlob, fullBlob });
     void processQueue();
+    return {
+      replace: (nextBlob, nextOcrBlob, nextFullBlob) =>
+        replacePhoto(id, nextBlob, nextOcrBlob, nextFullBlob),
+      whenSettled: (listener) => {
+        if (captureSettledRef.current.has(id)) {
+          listener();
+          return;
+        }
+        const listeners = captureListenersRef.current.get(id) ?? [];
+        listeners.push(listener);
+        captureListenersRef.current.set(id, listeners);
+      },
+    };
   }
 
   function addManualRow() {
     const draft: BatchDraft = {
       id: nanoid(12),
+      clientId: newClientId(),
       source: "manual",
       imageUrl: null,
       value: "",
@@ -815,6 +1022,11 @@ export function BatchWorkspace({
     blobsRef.current.delete(id);
     ocrBlobsRef.current.delete(id);
     fullBlobsRef.current.delete(id);
+    imageUrlByIdRef.current.delete(id);
+    jobSeqRef.current.delete(id);
+    serverAbortRef.current.get(id)?.abort();
+    serverAbortRef.current.delete(id);
+    settleCapture(id);
     queueRef.current = queueRef.current.filter((job) => job.id !== id);
     aiQueueRef.current = aiQueueRef.current.filter((job) => job.id !== id);
     paidQueueRef.current = paidQueueRef.current.filter((queued) => queued !== id);
@@ -1023,6 +1235,7 @@ export function BatchWorkspace({
         : [];
       const created = await repository.createReadings(patient.id, inputs);
       if (!mountedRef.current) return;
+      void clearBatchDrafts(patient.id);
       if (samples.length > 0) void uploadSamples(samples);
       setSummary({ saved: created.length, skipped: drafts.length - created.length });
       setDrafts([]);
@@ -1033,7 +1246,11 @@ export function BatchWorkspace({
       ocrBlobsRef.current.clear();
       for (const url of imageUrlsRef.current) URL.revokeObjectURL(url);
       imageUrlsRef.current.clear();
-      toast.success(t("batchSaved"));
+      if (created.some((reading) => reading.pendingSync)) {
+        toast.info(tOffline("savedLocally"));
+      } else {
+        toast.success(t("batchSaved"));
+      }
     } catch (error) {
       toast.error(getErrorMessage(error));
     } finally {
@@ -1060,7 +1277,7 @@ export function BatchWorkspace({
         <div>
           <button
             type="button"
-            onClick={() => router.push(`/profile/${patient.id}`)}
+            onClick={leaveBatch}
             className="mb-2 inline-flex h-8 items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
@@ -1252,9 +1469,11 @@ export function BatchWorkspace({
                   duplicate={duplicates.get(draft.id)}
                   issue={validateDraft(draft, unit, timeZone)}
                   showIssue={attemptedSave}
+                  offline={!online}
                   onUpdate={(patch) => updateDraft(draft.id, patch)}
                   onRemove={() => removeDraft(draft.id)}
                   onRetry={() => retryDraft(draft.id)}
+                  onTryOnline={() => retryDraft(draft.id)}
                   onTryAi={() => requestTryAi(draft.id)}
                 />
               ))}
@@ -1263,7 +1482,7 @@ export function BatchWorkspace({
         </div>
       </div>
 
-      <div className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-border/75 bg-background/95 px-4 py-3 backdrop-blur-xl lg:hidden">
+      <div className="safe-bottom fixed inset-x-0 bottom-[var(--sukrify-kb-inset,0px)] z-30 border-t border-border/75 bg-background/95 px-4 py-3 backdrop-blur-xl lg:hidden">
         <div className="mx-auto flex max-w-3xl items-center gap-2">
           <div className="min-w-0 flex-1">
             <p className="text-[10px] font-medium text-foreground">
@@ -1368,12 +1587,32 @@ export function BatchWorkspace({
             <Button variant="outline" onClick={() => setSummary(null)}>
               {t("addMore")}
             </Button>
-            <Button onClick={() => router.push(`/profile/${patient.id}`)}>
+            <Button
+              onClick={() => {
+                setSummary(null);
+                navigateAfterOverlayCleanup(() => router.push(`/profile/${patient.id}`));
+              }}
+            >
               {t("goToProfile")}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        onOpenChange={setLeaveConfirmOpen}
+        title={tCommon("discardChangesTitle")}
+        description={tCommon("discardChangesDesc")}
+        confirmLabel={tCommon("discardChangesConfirm")}
+        cancelLabel={tCommon("keepEditing")}
+        onConfirm={() => {
+          setLeaveConfirmOpen(false);
+          setDrafts([]);
+          void clearBatchDrafts(patient.id);
+          navigateAfterOverlayCleanup(() => router.push(`/profile/${patient.id}`));
+        }}
+      />
     </div>
   );
 }

@@ -204,6 +204,14 @@
     font: inherit;
   }
 
+  /* Keep focused fields clear of the sticky header when the browser
+     scrolls them into view above the on-screen keyboard. */
+  input,
+  select,
+  textarea {
+    scroll-margin-block: 6rem 2rem;
+  }
+
   ::selection {
     background: hsl(var(--primary) / 0.22);
   }

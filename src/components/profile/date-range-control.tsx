@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { CalendarDays } from "lucide-react";
 import type { DateRange } from "@/types/domain";
@@ -13,6 +13,7 @@ import {
 } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -47,12 +48,30 @@ export function DateRangeControl({
   const [from, setFrom] = useState(toDateInputValue(value.from, timeZone));
   const [to, setTo] = useState(toDateInputValue(value.to, timeZone));
   const [error, setError] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const initialRangeRef = useRef<{ from: string; to: string } | null>(null);
 
   function openCustom() {
-    setFrom(toDateInputValue(value.from, timeZone));
-    setTo(toDateInputValue(value.to, timeZone));
+    const nextFrom = toDateInputValue(value.from, timeZone);
+    const nextTo = toDateInputValue(value.to, timeZone);
+    setFrom(nextFrom);
+    setTo(nextTo);
     setError(false);
+    setDiscardOpen(false);
+    initialRangeRef.current = { from: nextFrom, to: nextTo };
     setCustomOpen(true);
+  }
+
+  const dirty =
+    initialRangeRef.current !== null &&
+    (from !== initialRangeRef.current.from || to !== initialRangeRef.current.to);
+
+  function handleOpenChange(next: boolean) {
+    if (!next && dirty) {
+      setDiscardOpen(true);
+      return;
+    }
+    setCustomOpen(next);
   }
 
   function applyCustom() {
@@ -129,8 +148,8 @@ export function DateRangeControl({
         ) : null}
       </div>
 
-      <Dialog open={customOpen} onOpenChange={setCustomOpen}>
-        <DialogContent className="sm:max-w-sm">
+      <Dialog open={customOpen} onOpenChange={handleOpenChange}>
+        <DialogContent className="sm:max-w-sm" guarded={dirty}>
           <DialogHeader>
             <DialogTitle>{t("custom")}</DialogTitle>
             <DialogDescription>{t("dateRange")}</DialogDescription>
@@ -159,13 +178,25 @@ export function DateRangeControl({
           </div>
           {error ? <p className="text-[11px] text-destructive">{t("invalidRange")}</p> : null}
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setCustomOpen(false)}>
+            <Button variant="ghost" onClick={() => handleOpenChange(false)}>
               {common("cancel")}
             </Button>
             <Button onClick={applyCustom}>{t("applyRange")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={discardOpen}
+        onOpenChange={setDiscardOpen}
+        title={common("discardChangesTitle")}
+        description={common("discardChangesDesc")}
+        confirmLabel={common("discardChangesConfirm")}
+        cancelLabel={common("keepEditing")}
+        onConfirm={() => {
+          setDiscardOpen(false);
+          setCustomOpen(false);
+        }}
+      />
     </div>
   );
 }

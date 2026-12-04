@@ -1,26 +1,29 @@
 import type { Metadata, Viewport } from "next";
-import { getLocale, getMessages } from "next-intl/server";
+import { notFound } from "next/navigation";
+import { getMessages, setRequestLocale } from "next-intl/server";
 import { Providers } from "@/components/providers";
 import { SiteHeader } from "@/components/layout/site-header";
 import { SiteFooter } from "@/components/layout/site-footer";
-import { localeDirection, type AppLocale } from "@/lib/dates";
-import { seoFor } from "@/content/seo";
-import {
-  buildPageMetadata,
-  getSiteUrl,
-  siteName,
-  structuredData,
-} from "@/lib/seo";
-import "./globals.css";
+import { isAppLocale, localeDirection, type AppLocale } from "@/lib/dates";
+import { routing } from "@/i18n/routing";
+import { getSiteUrl, siteName, structuredData } from "@/lib/seo";
+import "../globals.css";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const locale = (await getLocale()) as AppLocale;
+export function generateStaticParams() {
+  return routing.locales.map((locale) => ({ locale }));
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale: rawLocale } = await params;
+  const locale = (isAppLocale(rawLocale) ? rawLocale : "ar") as AppLocale;
   const name = siteName(locale);
-  const home = buildPageMetadata({ page: "home", locale });
   const verification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
 
   return {
-    ...home,
     metadataBase: new URL(`${getSiteUrl()}/`),
     title: {
       default: name,
@@ -51,6 +54,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  interactiveWidget: "resizes-content",
   colorScheme: "light dark",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#F7FAFF" },
@@ -58,10 +62,19 @@ export const viewport: Viewport = {
   ],
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const locale = (await getLocale()) as AppLocale;
+export default async function LocaleLayout({
+  children,
+  params,
+}: {
+  children: React.ReactNode;
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale: rawLocale } = await params;
+  if (!isAppLocale(rawLocale)) notFound();
+  const locale = rawLocale;
+  setRequestLocale(locale);
   const messages = await getMessages();
-  const jsonLd = JSON.stringify(structuredData()).replace(/</g, "\\u003c");
+  const jsonLd = JSON.stringify(structuredData(locale)).replace(/</g, "\\u003c");
 
   return (
     <html

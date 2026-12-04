@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -24,7 +24,9 @@ import type { DataRepository } from "@/lib/data/repository";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { activeInsulinTypes, selectableInsulinTypes } from "@/lib/insulin";
 import { cn } from "@/lib/utils";
+import { newClientId } from "@/lib/offline/outbox";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -51,6 +53,10 @@ interface DoseRow {
   units: string;
 }
 
+function doseSignature(doses: DoseRow[]): string {
+  return JSON.stringify(doses.map((dose) => [dose.insulinTypeId, dose.units]));
+}
+
 export function ReadingFormDialog({
   open,
   onOpenChange,
@@ -70,6 +76,7 @@ export function ReadingFormDialog({
   const tCommon = useTranslations("Common");
   const tContext = useTranslations("Context");
   const tInsulin = useTranslations("InsulinKind");
+  const tOffline = useTranslations("Offline");
   const getErrorMessage = useErrorMessage();
   const unit = patient.preferredUnit;
   const timeZone = patient.timezone;
@@ -83,28 +90,68 @@ export function ReadingFormDialog({
   const [note, setNote] = useState("");
   const [doses, setDoses] = useState<DoseRow[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const initialSignatureRef = useRef<string | null>(null);
+  const submitClientIdRef = useRef<string | null>(null);
   const activeTypes = activeInsulinTypes(patient.insulinTypes);
 
   useEffect(() => {
     if (!open) return;
-    setValue(reading ? String(toDisplayGlucose(reading.value, unit)) : "");
-    setSpecial(reading?.special ?? null);
-    setMeasuredAt(
-      toDateTimeLocalValue(reading?.measuredAt ?? new Date(), patient.timezone),
+    const nextValue = reading ? String(toDisplayGlucose(reading.value, unit)) : "";
+    const nextSpecial = reading?.special ?? null;
+    const nextMeasuredAt = toDateTimeLocalValue(
+      reading?.measuredAt ?? new Date(),
+      patient.timezone,
     );
-    setContext(reading?.context ?? null);
-    setNote(reading?.note ?? "");
-    setDoses(
-      reading
-        ? reading.insulinDoses.map((dose) => ({
-            key: dose.id,
-            insulinTypeId: dose.insulinTypeId,
-            units: String(dose.units),
-          }))
-        : [],
-    );
+    const nextContext = reading?.context ?? null;
+    const nextNote = reading?.note ?? "";
+    const nextDoses = reading
+      ? reading.insulinDoses.map((dose) => ({
+          key: dose.id,
+          insulinTypeId: dose.insulinTypeId,
+          units: String(dose.units),
+        }))
+      : [];
+    setValue(nextValue);
+    setSpecial(nextSpecial);
+    setMeasuredAt(nextMeasuredAt);
+    setContext(nextContext);
+    setNote(nextNote);
+    setDoses(nextDoses);
     setSubmitting(false);
+    setDiscardOpen(false);
+    submitClientIdRef.current = null;
+    initialSignatureRef.current = JSON.stringify([
+      nextValue,
+      nextSpecial,
+      nextMeasuredAt,
+      nextContext,
+      nextNote,
+      doseSignature(nextDoses),
+    ]);
   }, [open, reading, unit, patient.timezone]);
+
+  const dirty = (() => {
+    const initial = initialSignatureRef.current;
+    if (!initial) return false;
+    return (
+      initial !==
+      JSON.stringify([value, special, measuredAt, context, note, doseSignature(doses)])
+    );
+  })();
+
+  function handleOpenChange(next: boolean) {
+    if (next) {
+      onOpenChange(true);
+      return;
+    }
+    if (submitting) return;
+    if (dirty) {
+      setDiscardOpen(true);
+      return;
+    }
+    onOpenChange(false);
+  }
 
   function addDose() {
     const firstType = activeTypes[0];
@@ -172,6 +219,7 @@ export function ReadingFormDialog({
     }
 
     const input: ReadingInput = {
+      clientId: reading ? undefined : (submitClientIdRef.current ??= newClientId()),
       value: numericValue,
       special,
       measuredAt: measuredDate.toISOString(),
@@ -196,8 +244,10 @@ export function ReadingFormDialog({
       const saved = reading
         ? await repository.updateReading(patient.id, reading.id, input)
         : (await repository.createReadings(patient.id, [input]))[0];
+      submitClientIdRef.current = null;
       onSaved(saved);
-      toast.success(t("saved"));
+      if (saved.pendingSync) toast.info(tOffline("savedLocally"));
+      else toast.success(t("saved"));
       onOpenChange(false);
     } catch (error) {
       toast.error(getErrorMessage(error));
@@ -212,8 +262,9 @@ export function ReadingFormDialog({
   const max = unit === "mmol/L" ? "33.3" : "600";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+    <>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="sm:max-w-lg" guarded={dirty || submitting}>
         <DialogHeader>
           <DialogTitle>{reading ? t("formTitleEdit") : t("formTitleNew")}</DialogTitle>
           <DialogDescription>{t("formDesc")}</DialogDescription>
@@ -398,7 +449,7 @@ export function ReadingFormDialog({
           </div>
 
           <DialogFooter className="pt-1">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
               {tCommon("cancel")}
             </Button>
             <Button type="submit" disabled={submitting}>
@@ -409,5 +460,18 @@ export function ReadingFormDialog({
         </form>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={discardOpen}
+      onOpenChange={setDiscardOpen}
+      title={tCommon("discardChangesTitle")}
+      description={tCommon("discardChangesDesc")}
+      confirmLabel={tCommon("discardChangesConfirm")}
+      cancelLabel={tCommon("keepEditing")}
+      onConfirm={() => {
+        setDiscardOpen(false);
+        onOpenChange(false);
+      }}
+    />
+    </>
   );
 }

@@ -117,21 +117,40 @@ export function StatsOverview({
               <TooltipContent>{t("gmiNote")}</TooltipContent>
             </Tooltip>
           </div>
-          <div className="mt-2 flex items-baseline gap-1" dir="ltr">
-            <AnimatedNumber
-              value={stats.gmi}
-              format={(value) =>
-                formatNumber(value, locale, {
-                  minimumFractionDigits: 1,
-                  maximumFractionDigits: 1,
-                })
-              }
-              className="text-[1.9rem] font-semibold tracking-[-0.04em]"
-            />
-            <span className="text-sm font-medium text-muted-foreground">%</span>
-          </div>
+          {stats.gmiAvailable ? (
+            <div className="mt-2 flex items-baseline gap-1" dir="ltr">
+              <AnimatedNumber
+                value={stats.gmi}
+                format={(value) =>
+                  formatNumber(value, locale, {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  })
+                }
+                className="text-[1.9rem] font-semibold tracking-[-0.04em]"
+              />
+              <span className="text-sm font-medium text-muted-foreground">%</span>
+            </div>
+          ) : (
+            <p className="mt-2 text-[12px] font-medium leading-5 text-muted-foreground">
+              {t("gmiNotEnough")}
+            </p>
+          )}
           <p className="mt-1 text-[10px] text-muted-foreground">
-            {stats.count < 14 ? t("gmiInsufficient") : t("estimatedA1c")}
+            {stats.gmiAvailable ? t("gmiSource") : t("gmiMinimumHint")}
+          </p>
+          {stats.gmiExcludedHigh > 0 ? (
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              {t("gmiExcludedHigh", { count: stats.gmiExcludedHigh })}
+            </p>
+          ) : null}
+          {stats.gmiExcludedLow > 0 ? (
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              {t("gmiExcludedLow", { count: stats.gmiExcludedLow })}
+            </p>
+          ) : null}
+          <p className="mt-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-2 text-[9.5px] leading-4 text-muted-foreground">
+            {t("gmiNote")}
           </p>
         </div>
       </div>
@@ -172,7 +191,6 @@ export function StatsOverview({
       </div>
 
       <div className="mt-3 space-y-1">
-        <p className="text-[10px] leading-4 text-muted-foreground/85">{t("gmiNote")}</p>
         <p className="text-[10px] leading-4 text-muted-foreground/70">{t("rangeSources")}</p>
         {displayCount > 0 ? (
           <p className="text-[10px] leading-4 text-muted-foreground/70">{t("specialStatNote")}</p>
