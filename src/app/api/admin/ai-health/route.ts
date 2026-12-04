@@ -13,6 +13,10 @@ import {
   markGeminiRegionBlocked,
 } from "@/lib/ocr/ai/gemini-region";
 import { clearProviderCooldowns } from "@/lib/ocr/ai/provider-key-state";
+import {
+  getOpenRouterAuthState,
+  recordOpenRouterAuthFailure,
+} from "@/lib/ocr/ai/openrouter";
 
 export const runtime = "nodejs";
 
@@ -138,6 +142,22 @@ export async function POST() {
             ),
           };
         }
+        // An invalid OpenRouter key is skipped (no request) and clearly marked;
+        // it never blocks Gemini or the rest of the app.
+        const openRouterAuth = getOpenRouterAuthState();
+        if (
+          target.provider === "openrouter" &&
+          (openRouterAuth.invalid || base.reason === "auth")
+        ) {
+          return {
+            ...base,
+            reachable: false,
+            status: null,
+            latencyMs: 0,
+            error: "invalid_key",
+            errorMessage: limitMessage(openRouterAuth.message),
+          };
+        }
         const started = Date.now();
         try {
           const response =
@@ -182,6 +202,26 @@ export async function POST() {
               errorMessage: limitMessage(
                 [GEMINI_REGION_LABEL, message].filter(Boolean).join(" · "),
               ),
+            };
+          }
+          const invalidKey =
+            !!message &&
+            /invalid.*(api.?)?key|incorrect api.?key|api.?key.*(invalid|not valid|no longer)|unauthorized/i.test(
+              message,
+            );
+          if (
+            target.provider === "openrouter" &&
+            (response.status === 401 || response.status === 403 || invalidKey)
+          ) {
+            await recordOpenRouterAuthFailure(message ?? `HTTP ${response.status}`);
+            return {
+              ...base,
+              reachable: false,
+              status: response.status,
+              latencyMs,
+              error: "invalid_key",
+              errorMessage: message,
+              reason: "auth",
             };
           }
           return {

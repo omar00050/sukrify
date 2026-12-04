@@ -34,6 +34,9 @@ interface Candidate {
 
 const MAX_CANDIDATES = 3;
 const FREE_TIMEOUT_MS = 15_000;
+// A congested free model must not eat the whole chain budget; leave room for
+// the next source. Accuracy per model is unchanged (same request/parser).
+const SOURCE_TIMEOUT_MS = 10_000;
 const HEDGE_DELAY_MS = 3_500;
 const TOTAL_BUDGET_MS = 15_000;
 
@@ -252,7 +255,7 @@ export async function collectFreeReading({
         appUrl,
         onlyModels: [id],
         maxModels: 1,
-        timeoutMs: Math.min(FREE_TIMEOUT_MS, remaining),
+        timeoutMs: Math.min(SOURCE_TIMEOUT_MS, remaining),
         onAttempt: log,
         signal,
       });

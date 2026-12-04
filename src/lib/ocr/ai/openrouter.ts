@@ -1,15 +1,19 @@
 import ranking from "@/lib/ocr/ai/model-ranking.json";
 import { buildOcrPrompt } from "@/lib/ocr/ai/prompt";
 import { validateAiAnswer } from "@/lib/ocr/ai/validate";
+import { describeImageDataUrl, formatImageMeta } from "@/lib/ocr/ai/image-meta";
+import { providerErrorMessage } from "@/lib/ocr/ai/gemini";
 import type { AiAttempt, AiFailureReason, AiProviderResult } from "@/lib/ocr/ai/types";
 import {
+  clearProviderCooldowns,
   isKeyCooling,
   markKeyLimited,
   resetAtFromResponse,
 } from "@/lib/ocr/ai/provider-key-state";
 
 const MODELS_URL = "https://openrouter.ai/api/v1/models";
-const CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
+const CHAT_URL = OPENROUTER_CHAT_URL;
 const MODELS_TTL_MS = 3 * 60 * 60_000;
 const MAX_MODELS = 8;
 const TIMEOUT_MS = 15_000;
@@ -34,6 +38,59 @@ let cache: ModelCache | null = null;
 const cooldowns = new Map<string, number>();
 let blockedUntil = 0;
 let blockedNotice = "";
+let authInvalidUntil = 0;
+let authInvalidMessage: string | null = null;
+
+export function isOpenRouterAuthBlocked(now = Date.now()): boolean {
+  return authInvalidUntil > now;
+}
+
+export function getOpenRouterAuthState(): { invalid: boolean; message: string | null } {
+  return { invalid: isOpenRouterAuthBlocked(), message: authInvalidMessage };
+}
+
+export async function recordOpenRouterAuthFailure(providerMessage: string) {
+  authInvalidUntil = Date.now() + COOLDOWN_AUTH_MS;
+  authInvalidMessage = providerMessage.trim() || null;
+  blockedUntil = Math.max(blockedUntil, authInvalidUntil);
+  await markKeyLimited({
+    provider: "openrouter",
+    model: "",
+    keyIndex: 0,
+    reason: "auth",
+    resetAt: new Date(authInvalidUntil),
+  });
+}
+
+export function clearOpenRouterAuthFailure() {
+  authInvalidUntil = 0;
+  authInvalidMessage = null;
+}
+
+export function buildOpenRouterRequestBody({
+  model,
+  imageDataUrl,
+  dateFormat = "MD",
+}: {
+  model: string;
+  imageDataUrl: string;
+  dateFormat?: "MD" | "DM";
+}): Record<string, unknown> {
+  return {
+    model,
+    temperature: 0,
+    max_tokens: 1600,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: buildOcrPrompt(dateFormat) },
+          { type: "image_url", image_url: { url: imageDataUrl } },
+        ],
+      },
+    ],
+  };
+}
 
 // Persistent daily-limit check: module memory resets on every restart/HMR re-evaluation,
 // so the DB-backed ProviderKeyState is consulted before any network request.
@@ -96,6 +153,7 @@ function classifyProviderError(status: number, message: string): {
   blocked?: boolean;
   daily?: boolean;
   cooldownMs?: number;
+  authInvalid?: boolean;
 } {
   const text = message.toLowerCase();
   if (/data policy|privacy|no endpoints? found|provider terms|guardrail/.test(text)) {
@@ -117,8 +175,16 @@ function classifyProviderError(status: number, message: string): {
         "OpenRouter daily limit reached. The free OpenRouter step will be skipped until the limit resets.",
     };
   }
+  if (/invalid.*(api.?)?key|incorrect api.?key|api.?key.*(invalid|not valid|no longer)|unauthorized/i.test(text)) {
+    return { reason: "auth", cooldownMs: COOLDOWN_AUTH_MS, authInvalid: true };
+  }
   if (status === 429) return { reason: "rate_limited", cooldownMs: COOLDOWN_RATE_LIMIT_MS };
-  if (status === 401 || status === 403) return { reason: "auth", cooldownMs: COOLDOWN_AUTH_MS };
+  if (status === 401 || status === 403) {
+    return { reason: "auth", cooldownMs: COOLDOWN_AUTH_MS, authInvalid: true };
+  }
+  // A 400 means the provider rejected OUR request shape. That must never
+  // cool the key/model down; only rate limits, quota and auth failures may.
+  if (status === 400) return { reason: "http_error", cooldownMs: 0 };
   return { reason: "http_error", cooldownMs: COOLDOWN_FAILURE_MS };
 }
 
@@ -162,6 +228,9 @@ export async function tryOpenRouter({
 }): Promise<AiProviderResult> {
   const attempts: AiAttempt[] = [];
   const now = Date.now();
+  if (isOpenRouterAuthBlocked(now)) {
+    return { reading: null, error: "auth", attempts };
+  }
   if (await isOpenRouterDailyBlocked(now)) {
     return { reading: null, error: "unavailable", attempts };
   }
@@ -192,7 +261,10 @@ export async function tryOpenRouter({
 
   let lastError: AiFailureReason = "unavailable";
   let notice: string | undefined;
-  const prompt = buildOcrPrompt(dateFormat);
+  // Server logs never include image bytes or keys, only shape facts.
+  console.info(
+    `[ocr-ai] openrouter request endpoint=${CHAT_URL} models=${models.length} image=${formatImageMeta(describeImageDataUrl(imageDataUrl))} bodyFields=model,temperature,max_tokens,messages[text,image_url]`,
+  );
   let tried = 0;
   for (const model of models) {
     if (tried >= maxModels) break;
@@ -209,20 +281,13 @@ export async function tryOpenRouter({
           "HTTP-Referer": appUrl ?? "http://localhost:3000",
           "X-Title": "Sukrify OCR",
         },
-        body: JSON.stringify({
-          model: model.id,
-          temperature: 0,
-          max_tokens: 1600,
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: prompt },
-                { type: "image_url", image_url: { url: imageDataUrl } },
-              ],
-            },
-          ],
-        }),
+        body: JSON.stringify(
+          buildOpenRouterRequestBody({
+            model: model.id,
+            imageDataUrl,
+            dateFormat,
+          }),
+        ),
         signal: signal
           ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
           : AbortSignal.timeout(timeoutMs),
@@ -231,8 +296,21 @@ export async function tryOpenRouter({
       if (!response.ok) {
         const body = await response.text().catch(() => "");
         const classified = classifyProviderError(response.status, body);
+        console.warn(
+          `[ocr-ai] openrouter http model=${model.id} status=${response.status} reason=${classified.reason} latency=${latencyMs}ms body=${body.replace(/\s+/g, " ").slice(0, 800)}`,
+        );
         lastError = classified.reason;
-        cooldowns.set(model.id, Date.now() + (classified.cooldownMs ?? COOLDOWN_FAILURE_MS));
+        if (classified.authInvalid) {
+          await recordOpenRouterAuthFailure(providerErrorMessage(body));
+        }
+        if (classified.cooldownMs && classified.cooldownMs > 0) {
+          cooldowns.set(model.id, Date.now() + classified.cooldownMs);
+        }
+        if (response.status === 400) {
+          // Our own request was rejected: forget any cooldowns those 400s caused.
+          cooldowns.clear();
+          await clearProviderCooldowns("openrouter", "http_error");
+        }
         if (classified.blocked) {
           if (classified.daily) {
             const resetAt = resetAtFromResponse({
@@ -275,6 +353,9 @@ export async function tryOpenRouter({
       const validation = content ? validateAiAnswer(content) : { reason: "invalid_json" as const };
       if (!validation.reading) {
         lastError = validation.reason ?? "invalid_answer";
+        console.warn(
+          `[ocr-ai] openrouter unparseable model=${model.id} reason=${lastError} latency=${latencyMs}ms answer=${content ? content.replace(/\s+/g, " ").slice(0, 300) : "<empty>"}`,
+        );
         cooldowns.set(model.id, Date.now() + COOLDOWN_FAILURE_MS);
         await report({
           provider: "openrouter",
@@ -291,11 +372,15 @@ export async function tryOpenRouter({
         latencyMs,
         success: true,
       });
+      clearOpenRouterAuthFailure();
       return { reading: validation.reading, error: null, attempts, notice };
     } catch (error) {
       const latencyMs = Date.now() - started;
       const reason: AiFailureReason =
         error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network";
+      console.warn(
+        `[ocr-ai] openrouter ${reason} model=${model.id} latency=${latencyMs}ms error=${error instanceof Error ? error.message : String(error)}`,
+      );
       lastError = reason;
       cooldowns.set(model.id, Date.now() + COOLDOWN_FAILURE_MS);
       await report({
@@ -320,6 +405,7 @@ export function resetOpenRouterState() {
   cooldowns.clear();
   blockedUntil = 0;
   blockedNotice = "";
+  clearOpenRouterAuthFailure();
 }
 
 export function resetOpenRouterCooldowns() {

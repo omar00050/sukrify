@@ -745,19 +745,27 @@ async function warpRgbaToBlob(cv, rgba, width, height, corners, targetWidth) {
   const dst = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, outWidth, 0, outWidth, outHeight, 0, outHeight]);
   const transform = cv.getPerspectiveTransform(src, dst);
   const warped = new cv.Mat();
+  const gray = new cv.Mat();
   try {
     cv.warpPerspective(rgba, warped, transform, new cv.Size(outWidth, outHeight), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+    // Burst quality is measured here so the page never runs a Laplacian on the
+    // main thread per captured frame.
+    cv.cvtColor(warped, gray, cv.COLOR_RGBA2GRAY);
+    const grayData = new Uint8Array(gray.data.length);
+    grayData.set(gray.data);
+    const quality = warpQuality({ data: grayData, width: outWidth, height: outHeight });
     const outputCanvas = new OffscreenCanvas(outWidth, outHeight);
     const outputContext = outputCanvas.getContext("2d");
     const output = new ImageData(new Uint8ClampedArray(warped.data), outWidth, outHeight);
     outputContext.putImageData(output, 0, 0);
     const blob = await outputCanvas.convertToBlob({ type: "image/jpeg", quality: 0.92 });
-    return { blob, width: outWidth, height: outHeight };
+    return { blob, width: outWidth, height: outHeight, quality };
   } finally {
     src.delete();
     dst.delete();
     transform.delete();
     warped.delete();
+    gray.delete();
   }
 }
 
@@ -798,6 +806,7 @@ async function handleWarp(message) {
       ocrBlob: ocr.blob,
       width: expanded.width,
       height: expanded.height,
+      quality: expanded.quality,
     };
   } finally {
     rgba.delete();

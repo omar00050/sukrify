@@ -21,6 +21,16 @@ const ONLY = process.argv
   ?.slice("--only=".length)
   ?.split(",")
   .filter(Boolean);
+const LIMIT = Number(
+  process.argv.find((arg) => arg.startsWith("--limit="))?.slice("--limit=".length) ?? "0",
+);
+// Fixture directory: real phone photos by default, or any folder with a
+// labels.json (e.g. newPH) via --dir=newPH.
+const FIXTURE_DIR = path.join(
+  ROOT,
+  process.argv.find((arg) => arg.startsWith("--dir="))?.slice("--dir=".length) ??
+    "tests/fixtures/meter/real",
+);
 
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 execFileSync("node", ["scripts/build-ocr-workers.mjs"], { stdio: "inherit" });
@@ -47,7 +57,7 @@ await build({
   format: "esm",
   platform: "node",
   alias: { "@": path.join(ROOT, "src") },
-  external: ["@prisma/client"],
+  external: ["@prisma/client", "undici"],
   outfile: providersPath,
   logLevel: "silent",
 });
@@ -55,9 +65,9 @@ const providers = await import(pathToFileURL(providersPath).href);
 providers.setProviderKeyStatePersistence(false);
 
 const labels = JSON.parse(
-  fs.readFileSync(path.join(ROOT, "tests/fixtures/meter/real/labels.json"), "utf8"),
+  fs.readFileSync(path.join(FIXTURE_DIR, "labels.json"), "utf8"),
 );
-const photos = labels.photos.filter((photo) => photo.value != null);
+const photos = labels.photos.filter((photo) => photo.value != null).slice(0, LIMIT > 0 ? LIMIT : undefined);
 
 const MIME = {
   ".js": "text/javascript",
@@ -100,7 +110,7 @@ const page = await browser.newPage();
 await page.goto(ORIGIN);
 const items = photos.map((photo) => ({
   name: photo.file,
-  b64: fs.readFileSync(path.join(ROOT, "tests/fixtures/meter/real", photo.file)).toString("base64"),
+  b64: fs.readFileSync(path.join(FIXTURE_DIR, photo.file)).toString("base64"),
 }));
 const warps = await page.evaluate(async (items) => {
   const make = (url) => {
@@ -395,6 +405,7 @@ if (!MODELS_ONLY) {
   providers.resetOpenRouterState();
   console.log("\nFREE CHAIN (15s per model, on-device hint, agreement + tie-breaker)");
   const chainRows = [];
+  const providerStats = new Map();
   for (const fixture of fixtures) {
     const result = await providers.collectFreeReading({
       openRouterKey,
@@ -404,6 +415,17 @@ if (!MODELS_ONLY) {
       appUrl: "https://sukrify.app",
       device: fixture.device ?? undefined,
     });
+    for (const attempt of result.attempts) {
+      const entry = providerStats.get(attempt.provider) ?? {
+        calls: 0,
+        successes: 0,
+        latencySum: 0,
+      };
+      entry.calls += 1;
+      if (attempt.success) entry.successes += 1;
+      entry.latencySum += attempt.latencyMs;
+      providerStats.set(attempt.provider, entry);
+    }
     const outcome = score(fixture.photo, result.reading);
     let dateCheck = false;
     if (result.reading?.date) {
@@ -441,6 +463,11 @@ if (!MODELS_ONLY) {
   console.log(
     `  FINAL value ${valueOk}/${chainRows.length}, date ${dateRows.filter((row) => row.date).length}/${dateRows.length}, time ${timeRows.filter((row) => row.time).length}/${timeRows.length}, ampm ${ampmRows.filter((row) => row.ampm).length}/${ampmRows.length}, full ${fullOk}/${chainRows.length}; agreement high ${high}, check ${check}, single ${single}; dates flagged ${flaggedDates}`,
   );
+  for (const [provider, entry] of providerStats) {
+    console.log(
+      `  provider ${provider.padEnd(10)} attempts ${entry.calls}, success ${entry.successes}, avg ${Math.round(entry.latencySum / Math.max(1, entry.calls))} ms`,
+    );
+  }
 }
 
 if (WRITE_RANKING && openRouterKey && !CHAIN_ONLY) {

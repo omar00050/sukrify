@@ -39,7 +39,8 @@ sequenceDiagram
 ## Free AI step
 
 - Endpoint: `POST /api/ocr` with `mode: "free"`, authenticated, per-user and per-IP rate limited.
-- Image: only the LCD crop (with an 8% margin) is sent, downscaled client-side to at most 800px JPEG at quality 0.82. The original frame is used only when cropping was not possible. Full-resolution photos never leave the device.
+- Image: only the LCD crop (with an 8% margin) is sent, downscaled client-side to at most 800px JPEG at quality 0.82. The original frame is used only when cropping was not possible. Full-resolution photos never leave the device. Camera crops are always warped from the same video frame the quad was detected on; the still photo (`takePhoto`) is used only for the full-frame server fallback because its field of view can differ from the preview on Android and would produce a crop of the wrong area.
+- The server logs one line per request with the image shape (MIME, bytes, JPEG dimensions) and the request field names, and logs the full provider error body (4xx) or the raw answer (truncated) when parsing fails. Image bytes and API keys are never logged.
 - Chain order: `src/lib/ocr/ai/model-ranking.json` defines the preferred provider order. OpenRouter free vision models and Gemini are grouped by provider.
 - **Hedging:** the first available provider starts immediately. If no valid reading arrives within **3.5s**, the next provider starts in parallel. The first validated answer wins and the other request is cancelled. The total budget is **15s**.
 - When OpenRouter is skipped (no key, blocked policy, daily limit, cooldown), Gemini starts immediately with no OpenRouter request at all. A detected daily limit is persisted in `ProviderKeyState` until the reset time from `X-RateLimit-Reset` (next UTC midnight), so the skip survives restarts and is re-checked in the admin health page. Gemini tries `GEMINI_API_KEY`, `_1`, and `_2` in order.
@@ -62,6 +63,21 @@ AI readings are also checked against the batch context (`src/lib/ocr/ai-date-che
 
 Date-only AI answers are applied with the row's time when a time is available.
 
+## Auto-capture decision (shared thresholds)
+
+`src/lib/ocr/live/auto-capture.ts` is the single source of truth for when the camera shoots. All of the following must hold:
+
+- **Plausible LCD quad:** normalized area ≥ 2 %, width ≥ 15 % of the frame, width/height aspect between 0.5 and 3.5.
+- **Stable position:** every corner stayed within 0.015 (normalized) for at least **300 ms**.
+- **Frame quality:** glare ≤ 0.10, coverage ≥ 0.05, sharpness ≥ max(12, 0.8 × the adaptive gate threshold).
+- **Agreement:** at least **2 live decodes within the last 2 s** that agree on a **valid value** (20–600 mg/dL or HI/LO) with per-decode confidence ≥ 45. Raw digit boxes never count.
+- **No duplicate:** the previous capture's value must be different, or the meter must leave the frame for ≥ 500 ms before it can shoot the same value again.
+- **Cooldown:** at least 1.5 s between captures.
+
+If stricter rules cost latency, the trade-off is reported here: in headless Chromium with mobile emulation and the synthetic meter feed (640×480 at 10 fps), detection → captured image is ≈4.6 s at 4× CPU throttling and ≈2.2–3.5 s unthrottled, with the live decode cadence at 0.77–1.2 decodes/s being the limiter (two agreeing decodes are required). A real phone runs the loop at camera frame rate with the same 96 ms decode floor, so capture lands closer to the 0.5–0.8 s target; that device number still needs measuring on hardware. The safety rules never missed the synthetic meter feed and never fired on the non-meter feed in the e2e suite.
+
+The burst keeps sampling up to 5 frames inside 400 ms and may replace the first crop once with a clearly sharper frame (≥ 1.15× sharpness). Replacements are versioned per row so a stale crop can never overwrite a newer one.
+
 ## Auto-detect and the live loop
 
 - The live camera and the photo crop dialog share an explicit **Auto-detect: On/Off** toggle (persisted in localStorage). Off means no detection work at all and the last frame stays put. Dragging a handle while On pauses detection temporarily ("Paused (manual adjust)") with a Resume action; it never silently switches off.
@@ -79,7 +95,7 @@ A tiny seven-segment classifier (`public/models/digits-v1.0.0.onnx`, 243 KB, 48x
 - It receives exactly the digit cells the rule decoder extracted for the value field (no labels are used to find cells).
 - If the rule decoder and the classifier agree on every digit with at least **0.97** softmax confidence each, the value is accepted with high confidence and the AI value fallback is skipped (date/time still drive the AI decision).
 - Any disagreement, or a classifier confidence below the threshold, leaves today's behavior unchanged; the rule decoder's characters are never overridden.
-- Live camera voting uses the same rule: an agreeing frame gets a 1.5x vote weight, a disagreeing frame 0.75x; the voted digits still come from the rule decoder.
+- Live camera voting uses the same rule: an agreeing frame gets a 1.5x vote weight, a disagreeing frame 0.75x; the voted digits still come from the rule decoder. The classifier runs only on fused frames so ONNX inference stays off the per-frame path.
 - Date, time, and AM/PM are not classified. The model is only used for the value.
 - Browser: onnxruntime-web (wasm) is loaded lazily when the camera/upload screen opens; the runtime and model are cached by the service worker. Server: onnxruntime-node inside `/api/ocr/decode`. If either runtime fails to load, everything works exactly as before.
 - Admin trace: an AI read starts with a `digit-model` entry (agree = succeeded, disagree = failed, skipped) and the draft row shows a `dm:` badge for admins.
@@ -97,9 +113,12 @@ Measured acceptance: raising the threshold to 0.97 removed the one wrong agreeme
 
 ## Provider ordering, timeouts, and cooldowns
 
-- Per-model timeout: **15 seconds** for free models; **8 seconds** for the paid OpenCode Go vision models (primary starts immediately, backup hedged after 3.5s).
+- Per-model timeout: **15 seconds** for the paid path and **10 seconds per free source** (inside a 15 s total chain budget) so one congested free model cannot consume the whole chain; the hedged Gemini start at 3.5 s is unchanged.
 - Gemini supports up to three keys: `GEMINI_API_KEY`, `GEMINI_API_KEY_1`, `GEMINI_API_KEY_2`. Keys are tried in order for each model. A rate-limited key is cooled down and the next key is used immediately; an invalid key is skipped for the rest of the process lifetime.
-- OpenRouter can be blocked account-wide for privacy/data-policy reasons or a reached free daily limit; the UI/admin notice explains the cause and the provider is skipped until reset.
+- OpenRouter can be blocked account-wide for privacy/data-policy reasons or a reached free daily limit; the provider is skipped until reset.
+- **Only rate limits (429/quota), auth failures (401/403 or an invalid-API-key message) may put a key or model into cooldown.** A 400 caused by our own request never cools anything down (and clears previously recorded 400-driven `http_error` cooldowns). Parse failures (`no_value`, `invalid_answer`) only skip that model for the current run.
+- An invalid OpenRouter key is recorded as `auth` in `ProviderKeyState`, OpenRouter requests are skipped immediately (other keys/providers unaffected), and the admin health check labels it **Invalid key** with the provider's message.
+- Gemini region rejections (HTTP 400 “User location is not supported”) are detected separately: Gemini is skipped for an hour with the message “unavailable from this server's network (region/IPv6)”, no key cooldown is applied, and 400-driven cooldowns are cleared. Gemini requests use a dedicated IPv4-only undici agent.
 - Cooldowns and limits are persisted in `ProviderKeyState` (provider, model, key index, limitedAt, resetAt, reason, lastUsedAt, successCount, failureCount). **The key value itself is never stored.**
 - Reset time comes from `X-RateLimit-Reset`/`Retry-After` when present, then Gemini's `retryDelay` in the error body, then provider conventions: Gemini daily limits reset at Pacific midnight, OpenRouter daily limits at 00:00 UTC, and plain rate limits default to 60 seconds. Other failures use a 10-minute cooldown.
 - Auth failures are recorded against the key index for admin analytics and skipped in memory until the process restarts with a different key value.
@@ -115,7 +134,7 @@ Measured acceptance: raising the threshold to 0.97 removed the one wrong agreeme
 ## Prompt and validation
 
 - The prompt asks for strict JSON: `value` (or `HI`/`LO`), optional `date` and `time`, optional `unit`, and a confidence from 0 to 1.
-- Responses are parsed with Zod (`validate.ts`). Invalid JSON, out-of-range values, and impossible times are rejected and treated as failures for that model.
+- Responses are parsed with Zod (`validate.ts`). Parsing tolerates real model output: values with units (`"174 mg/dL"`, `"9.6 mmol/L"`), comma decimals (`"9,6"`), spaced digits (`"1 7 4"`), `HIGH`/`LOW`, and answers nested under `reading`/`result`/`answer`/`data`. Out-of-range values, impossible dates/times, and free prose are still rejected. The server logs the raw answer when parsing fails so model quirks are visible.
 - The server serializes the accepted reading for the client, which re-applies the date/time interpretation and the date sanity check against the local batch.
 
 ## Privacy
@@ -156,8 +175,9 @@ npm run ocr:live-shake        # offline shake/blur/glare regression with before/
 
 The benchmark runs the same provider modules as the app in a Node bundle, uses `OPENROUTER_BENCHMARK_API_KEY` when set, tries all configured Gemini keys, and can write a new model ranking.
 
-Last recorded run on the real fixture set (10 photos, 15s per free model):
+Last recorded runs on 2026-12-04 (chain through the same crop + 800 px JPEG path as the app; OpenRouter free tier was at its 50 requests/day cap by then, so Gemini carried these runs):
 
-- Free chain final: value **10/10**, date **7/7**, time **6/7**, full reading **9/10**.
-- Per model: Nemotron **9/10**, Gemini Flash Lite **8/10**, Nemotron Nano **8/10**, OpenRouter router **4/10**; Gemma models were rate-limited during the sweep.
+- `tests/fixtures/meter/real` (10 photos): free chain value **10/10**, date 7/7, time 7/7, AM/PM 7/7, full reading **10/10**. Gemini: 10/11 calls, average 2.5 s; OpenRouter: 1 call rejected by the daily cap (332 ms).
+- `newPH` (6 photos): value **6/6**, date/time 6/6, full **6/6**. Gemini: 6/6 calls, average 1.3 s; OpenRouter: daily cap again.
+- Earlier the same day, per-model OpenRouter probes (before the daily cap) showed plain timeouts — 15 s free-queue congestion — and no parse failures; the tolerant parser and cooldown fixes are covered by unit tests.
 - The on-device decoder alone reached 5/5 synthetic fixtures and 10/10 values on the real set during development; the AI step exists for the harder glare/angle photos.

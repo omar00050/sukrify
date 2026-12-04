@@ -25,6 +25,17 @@ function formatCooldown(ms: number): string {
   return `${minutes} min`;
 }
 
+const ERROR_LABELS: Record<string, string> = {
+  invalid_key: "Invalid key",
+  region_unavailable: "Unavailable from this server's network (region/IPv6)",
+  missing_key: "Missing key",
+  timeout: "Timeout",
+  network: "Network error",
+  http_error: "Request failed",
+  rate_limited: "Rate limited",
+  daily_limit: "Daily limit",
+};
+
 export function AiHealthCheck() {
   const t = useTranslations("AdminAnalytics");
   const [running, setRunning] = useState(false);
@@ -91,7 +102,7 @@ export function AiHealthCheck() {
                       <span className="text-status-inRange">{result.status ?? 200}</span>
                     ) : (
                       <span className={result.error === "region_unavailable" ? "text-status-high" : "text-destructive"}>
-                        {result.error ?? result.status ?? "error"}
+                        {result.error ? (ERROR_LABELS[result.error] ?? result.error) : (result.status ?? "error")}
                       </span>
                     )}
                     {result.errorMessage ? (

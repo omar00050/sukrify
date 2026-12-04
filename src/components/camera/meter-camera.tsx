@@ -18,11 +18,19 @@ import { toast } from "sonner";
 import { DEFAULT_CAMERA_CROP, canvasToBlob, clampRect, type NormalizedRect } from "@/lib/ocr/canvas";
 import { computeObjectFitRect, expandQuad, quadBounds, type Quad } from "@/lib/ocr/geometry";
 import { LcdWorkerClient, type LcdFrameQuality } from "@/lib/ocr/lcd-detector";
-import { decodeSevenSegmentFrame } from "@/lib/ocr/seven-segment-reader";
+import { decodeSevenSegmentFrame, disposeSevenSegmentWorker } from "@/lib/ocr/seven-segment-reader";
 import { requestServerDecode } from "@/lib/ocr/server-decode";
 import { classifyDigitCells } from "@/lib/ocr/digit-model/browser";
 import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
 import { recordOcrDiagnostic } from "@/lib/ocr/diagnostics";
+import {
+  AUTO_CAPTURE,
+  decideAutoCapture,
+  normalizeCaptureValue,
+  quadsWithin,
+  type RecentDecode,
+} from "@/lib/ocr/live/auto-capture";
+import { parseMeterValue } from "@/lib/ocr/meter-parser";
 import {
   loadAutoDetectPreference,
   saveAutoDetectPreference,
@@ -82,15 +90,11 @@ const LOW_RES = {
   height: { ideal: 720 },
 } as const;
 
-const AUTO_CAPTURE_QUAD_FRAMES = 2;
-const AUTO_CAPTURE_COOLDOWN_MS = 1500;
 const AUTO_CAPTURE_TRACK_LOST_MS = 500;
-const AUTO_CAPTURE_DIGITS_MS = 1500;
 const BURST_MAX_FRAMES = 5;
 const BURST_WINDOW_MS = 400;
 const BURST_INTERVAL_MS = 80;
 const BLURRY_WAIT_MS = 1400;
-const TAKE_PHOTO_FAST_MS = 140;
 const READING_FEEDBACK_TIMEOUT_MS = 12_000;
 
 interface CapturePayload {
@@ -216,25 +220,28 @@ export function MeterCamera({
   const decodeLatencyRef = useRef(0);
   const decodeIntervalRef = useRef(DECODE_MIN_INTERVAL_MS);
   const liveLogRef = useRef({ value: false, date: false });
-  const lastAutoSignatureRef = useRef<string | null>(null);
-  const assumeSameSignatureRef = useRef(false);
+  const lastCapturedValueRef = useRef<string | null>(null);
+  const recentDecodesRef = useRef<RecentDecode[]>([]);
+  const stableSinceRef = useRef(0);
+  const lastGuideRef = useRef<LiveGuidance | null>(null);
+  const lastReadingSignatureRef = useRef<string | null>(null);
+  const lastQualityBucketRef = useRef(-1);
   const lastFrameQualityRef = useRef<LcdFrameQuality | null>(null);
   const lastGateRef = useRef<QualityGateResult | null>(null);
-  const quadStreakRef = useRef(0);
-  const sawDigitsAtRef = useRef(0);
   const lostTrackingAtRef = useRef<number | null>(null);
   const lostSinceCaptureRef = useRef(false);
   const capturedQuadRef = useRef<Quad | null>(null);
   const captureSessionRef = useRef(0);
   const captureSessionSeqRef = useRef(0);
-  const takePhotoPreferredRef = useRef(true);
   const readingHandleRef = useRef<PhotoCaptureHandle | null>(null);
   const readingTimeoutRef = useRef(0);
 
-  function resetLiveReader(clearSignature = true) {
+  function resetLiveReader() {
     readerRef.current.reset(performance.now());
     liveLogRef.current = { value: false, date: false };
-    if (clearSignature) lastAutoSignatureRef.current = null;
+    recentDecodesRef.current = [];
+    stableSinceRef.current = 0;
+    lastReadingSignatureRef.current = null;
   }
 
   const lastAutoAtRef = useRef(0);
@@ -395,8 +402,9 @@ export function MeterCamera({
     window.clearTimeout(readingTimeoutRef.current);
     capturedQuadRef.current = null;
     lostSinceCaptureRef.current = false;
-    assumeSameSignatureRef.current = false;
-    sawDigitsAtRef.current = 0;
+    recentDecodesRef.current = [];
+    stableSinceRef.current = 0;
+    lastCapturedValueRef.current = null;
     setReadingPending(false);
     setCapturing(false);
     setStatus("starting");
@@ -501,6 +509,7 @@ export function MeterCamera({
       stopStream();
       detectorRef.current?.dispose();
       detectorRef.current = null;
+      disposeSevenSegmentWorker();
       void audioContextRef.current?.close();
     };
     // The camera is intentionally started once when this screen opens.
@@ -637,18 +646,6 @@ export function MeterCamera({
     return videoFrameBitmap();
   }
 
-  function quadOverlap(a: Quad, b: Quad): number {
-    const first = quadBounds(a);
-    const second = quadBounds(b);
-    const left = Math.max(first.x, second.x);
-    const top = Math.max(first.y, second.y);
-    const right = Math.min(first.x + first.width, second.x + second.width);
-    const bottom = Math.min(first.y + first.height, second.y + second.height);
-    const intersection = Math.max(0, right - left) * Math.max(0, bottom - top);
-    const union = first.width * first.height + second.width * second.height - intersection;
-    return union > 0 ? intersection / union : 0;
-  }
-
   async function fullImageBlob(bitmap: ImageBitmap, maxSide = 1280): Promise<Blob> {
     const longest = Math.max(bitmap.width, bitmap.height);
     const scale = longest > maxSide ? maxSide / longest : 1;
@@ -704,48 +701,55 @@ export function MeterCamera({
     return handle;
   }
 
-  async function captureBurstFrame(
-    quad: Quad,
-    preferTakePhoto: boolean,
-  ): Promise<{ payload: CapturePayload; usedPhoto: boolean } | null> {
+  async function captureBurstFrame(quad: Quad): Promise<CapturePayload | null> {
     try {
-      let bitmap: ImageBitmap;
-      let usedPhoto = false;
-      if (preferTakePhoto) {
-        const photo = await tryTakePhotoBitmap();
-        if (photo) {
-          bitmap = photo;
-          usedPhoto = true;
-        } else {
-          bitmap = await videoFrameBitmap();
-        }
-      } else {
-        bitmap = await videoFrameBitmap();
-      }
-      const fullBlob = await fullImageBlob(bitmap);
+      // Always crop from the video frame: the detected quad is measured on
+      // that same frame. `takePhoto` has a different field of view on many
+      // Android devices, which silently produced crops of the wrong area.
+      const bitmap = await videoFrameBitmap();
       const detector = detectorRef.current;
       let blob: Blob;
       let ocrBlob: Blob;
+      let quality: { sharpness: number; glare: number } | null = null;
       if (detector) {
         const warped = await detector.warpImage(bitmap, quad, 1000);
         blob = warped.blob;
         ocrBlob = warped.ocrBlob;
+        quality = warped.quality ?? null;
       } else {
         blob = await cropBitmap(bitmap, quadBounds(quad));
         ocrBlob = blob;
       }
-      const quality = await measureCapturedCrop(blob);
+      quality ??= await measureCapturedCrop(ocrBlob ?? blob);
       return {
-        payload: {
-          blob,
-          ocrBlob,
-          fullBlob,
-          quality: quality ?? { sharpness: 0, glare: 1 },
-        },
-        usedPhoto,
+        blob,
+        ocrBlob,
+        quality: quality ?? { sharpness: 0, glare: 1 },
       };
     } catch {
       return null;
+    }
+  }
+
+  async function burstFullBlob(): Promise<Blob | undefined> {
+    // One full-frame fallback per burst (server full decode), not per frame.
+    try {
+      const photo = await tryTakePhotoBitmap();
+      if (photo) {
+        const blob = await fullImageBlob(photo);
+        photo.close();
+        return blob;
+      }
+    } catch {
+      // Fall back to the video frame.
+    }
+    try {
+      const frame = await videoFrameBitmap();
+      const blob = await fullImageBlob(frame);
+      frame.close();
+      return blob;
+    } catch {
+      return undefined;
     }
   }
 
@@ -762,29 +766,29 @@ export function MeterCamera({
     let bestPayload: CapturePayload | null = null;
     let handle: PhotoCaptureHandle | null = null;
     let sent = false;
+    let sharedFullBlob: Blob | undefined;
+    void burstFullBlob().then((blob) => {
+      sharedFullBlob = blob;
+    });
     const startedAt = performance.now();
     while (captureSessionSeqRef.current === sessionId) {
       const elapsed = performance.now() - startedAt;
       if (elapsed > BLURRY_WAIT_MS) break;
       const frameStarted = performance.now();
-      const frame = await captureBurstFrame(quad, takePhotoPreferredRef.current);
+      const frame = await captureBurstFrame(quad);
       if (captureSessionSeqRef.current !== sessionId) return;
       if (frame) {
-        if (frame.usedPhoto && performance.now() - frameStarted > TAKE_PHOTO_FAST_MS) {
-          // Full-resolution photos are too slow to burst on this device.
-          takePhotoPreferredRef.current = false;
-        }
         const update = selector.add({
           at: performance.now() - startedAt,
-          sharpness: frame.payload.quality.sharpness,
-          glare: frame.payload.quality.glare,
+          sharpness: frame.quality.sharpness,
+          glare: frame.quality.glare,
         });
-        if (update.selected) bestPayload = frame.payload;
+        if (update.selected) bestPayload = frame;
         if (update.firstGood) {
           sent = true;
-          handle = deliverCapture(frame.payload);
+          handle = deliverCapture({ ...frame, fullBlob: sharedFullBlob });
         } else if (update.selected && sent && bestPayload) {
-          handle?.replace(bestPayload.blob, bestPayload.ocrBlob, bestPayload.fullBlob);
+          handle?.replace(bestPayload.blob, bestPayload.ocrBlob, sharedFullBlob);
         }
         const burstComplete =
           selector.state.samples >= BURST_MAX_FRAMES || elapsed >= BURST_WINDOW_MS;
@@ -796,7 +800,7 @@ export function MeterCamera({
       if (wait > 0) await new Promise((resolve) => window.setTimeout(resolve, wait));
     }
     if (!sent && bestPayload && captureSessionSeqRef.current === sessionId) {
-      deliverCapture(bestPayload);
+      deliverCapture({ ...bestPayload, fullBlob: sharedFullBlob });
     }
   }
 
@@ -806,10 +810,7 @@ export function MeterCamera({
     lastAutoAtRef.current = Date.now();
     capturedQuadRef.current = quad;
     lostSinceCaptureRef.current = false;
-    const live = readingFromSnapshot(readerRef.current.snapshot());
-    if (live?.valueConfident) lastAutoSignatureRef.current = live.signature;
-    else assumeSameSignatureRef.current = true;
-    resetLiveReader(false);
+    resetLiveReader();
     setLiveReading(null);
     setLiveGuidance("searching");
     setCapturing(true);
@@ -829,31 +830,38 @@ export function MeterCamera({
   function maybeAutoCapture() {
     if (captureSessionRef.current !== 0) return;
     if (manualOverrideRef.current || status !== "ready") return;
-    if (Date.now() - lastAutoAtRef.current < AUTO_CAPTURE_COOLDOWN_MS) return;
     const quad = detectedQuadRef.current;
-    if (!quad) {
-      quadStreakRef.current = 0;
-      return;
+    // The reader only locks a value after three stable votes; reuse that
+    // agreement so auto-capture does not need two extra decode cycles.
+    const snapshot = readerRef.current.snapshot();
+    if (snapshot.value.locked) {
+      const parsed = parseMeterValue(snapshot.value.raw);
+      const lockedValue = normalizeCaptureValue(parsed.value, parsed.special);
+      if (lockedValue) {
+        const entries = recentDecodesRef.current;
+        if (!entries.some((entry) => entry.value === lockedValue && performance.now() - entry.at < 2_000)) {
+          entries.push({
+            at: performance.now(),
+            value: lockedValue,
+            confidence: Math.max(snapshot.value.confidence, AUTO_CAPTURE.minDecodeConfidence),
+          });
+          if (entries.length > 8) entries.shift();
+        }
+      }
     }
-    quadStreakRef.current += 1;
-    if (quadStreakRef.current < AUTO_CAPTURE_QUAD_FRAMES) return;
-    const quality = lastFrameQualityRef.current;
-    if (!quality) return;
-    // A rectangle is not enough: require a recent decode that saw LCD digits.
-    if (performance.now() - sawDigitsAtRef.current > AUTO_CAPTURE_DIGITS_MS) return;
-    const motionLimit = lastGateRef.current?.thresholds.motion ?? 0.016;
-    if (quality.glare > 0.1 || quality.motion > motionLimit || quality.coverage < 0.05) {
-      return;
-    }
-    const reading = readingFromSnapshot(readerRef.current.snapshot());
-    if (reading && reading.signature === lastAutoSignatureRef.current) return;
-    const similarQuad =
-      capturedQuadRef.current !== null &&
-      !lostSinceCaptureRef.current &&
-      quadOverlap(capturedQuadRef.current, quad) >= 0.5;
-    // Same scene: wait for a stable live value (like the old flow) before
-    // shooting again. A new scene shoots immediately after one good frame.
-    if (similarQuad && !reading?.valueConfident) return;
+    const decision = decideAutoCapture({
+      now: performance.now(),
+      quad,
+      stableForMs: stableSinceRef.current ? performance.now() - stableSinceRef.current : 0,
+      quality: lastFrameQualityRef.current,
+      sharpnessFloor: lastGateRef.current?.thresholds.sharpness ?? 0,
+      decodes: recentDecodesRef.current,
+      lastCapturedValue: lastCapturedValueRef.current,
+      lastCapturedAt: lastAutoAtRef.current,
+      sceneLeftSinceCapture: lostSinceCaptureRef.current,
+    });
+    if (!decision.capture || !quad) return;
+    lastCapturedValueRef.current = decision.value;
     void startAutoCapture(quad);
   }
 
@@ -870,28 +878,39 @@ export function MeterCamera({
       let blob: Blob | null = null;
       let ocrBlob: Blob | null = null;
       let fullBlob: Blob | null = null;
+      // The full frame (server fallback) may come from a still photo, but the
+      // crop itself always comes from the same video frame the quad was
+      // detected on (photo FOV can differ on Android).
+      try {
+        const still = await fullStillBitmap();
+        fullBlob = await fullImageBlob(still);
+        still.close();
+      } catch {
+        fullBlob = null;
+      }
       if (quad) {
         const detector = detectorRef.current;
+        const bitmap = await videoFrameBitmap();
         if (detector) {
           try {
-            const bitmap = await fullStillBitmap();
-            fullBlob = await fullImageBlob(bitmap);
             const warped = await detector.warpImage(bitmap, quad, 1000);
             blob = warped.blob;
             ocrBlob = warped.ocrBlob;
           } catch {
             blob = null;
+            bitmap.close();
           }
-        }
-        if (!blob) {
-          const bitmap = await fullStillBitmap();
-          fullBlob = fullBlob ?? await fullImageBlob(bitmap);
+        } else {
           blob = await cropBitmap(bitmap, quadBounds(quad));
           ocrBlob = blob;
         }
+        if (!blob) {
+          const fallback = await videoFrameBitmap();
+          blob = await cropBitmap(fallback, quadBounds(quad));
+          ocrBlob = blob;
+        }
       } else {
-        const bitmap = await fullStillBitmap();
-        fullBlob = await fullImageBlob(bitmap);
+        const bitmap = await videoFrameBitmap();
         blob = await cropBitmap(bitmap, crop);
         ocrBlob = blob;
       }
@@ -944,17 +963,37 @@ export function MeterCamera({
     reader.reset(performance.now());
     liveLogRef.current = { value: false, date: false };
 
+    function pushGuidance(guidance: LiveGuidance, score: number) {
+      if (guidance !== lastGuideRef.current) {
+        lastGuideRef.current = guidance;
+        setLiveGuidance(guidance);
+      }
+      const bucket = Math.floor(performance.now() / 250);
+      if (bucket !== lastQualityBucketRef.current) {
+        lastQualityBucketRef.current = bucket;
+        setLiveQuality(score);
+      }
+    }
+
     function publish(snapshot: LiveSnapshot): LiveReading | null {
       const reading = readingFromSnapshot(snapshot);
-      if (assumeSameSignatureRef.current && reading?.valueConfident) {
-        // First stable live value after a capture belongs to the captured
-        // screen; do not shoot the same reading again.
-        lastAutoSignatureRef.current = reading.signature;
-        assumeSameSignatureRef.current = false;
+      // Fast-changing values are pushed to React only when they actually
+      // change (or, for the quality bar, at most 4x per second) so the camera
+      // UI does not re-render on every decoded frame.
+      const signature = reading?.signature ?? "";
+      if (signature !== lastReadingSignatureRef.current) {
+        lastReadingSignatureRef.current = signature;
+        setLiveReading(reading);
       }
-      setLiveReading(reading);
-      setLiveGuidance(snapshot.guidance);
-      setLiveQuality(snapshot.qualityScore);
+      if (snapshot.guidance !== lastGuideRef.current) {
+        lastGuideRef.current = snapshot.guidance;
+        setLiveGuidance(snapshot.guidance);
+      }
+      const bucket = Math.floor(performance.now() / 250);
+      if (bucket !== lastQualityBucketRef.current) {
+        lastQualityBucketRef.current = bucket;
+        setLiveQuality(snapshot.qualityScore);
+      }
       if (!liveLogRef.current.value && snapshot.valueLockedInMs != null) {
         liveLogRef.current.value = true;
         navigator.vibrate?.(60);
@@ -988,11 +1027,23 @@ export function MeterCamera({
           gray.height,
           { dateFormat, topRowOnly: kind === "top-row" },
         );
-        if (kind === "full" && result.digitLayout.value.length > 0) {
-          sawDigitsAtRef.current = performance.now();
+        if (kind === "full") {
+          // Auto-capture works from validated values only, never raw digit
+          // boxes, so random LCD-like objects cannot trigger a shot.
+          const value = normalizeCaptureValue(result.value, result.special);
+          if (value) {
+            recentDecodesRef.current.push({
+              at: performance.now(),
+              value,
+              confidence: result.valueConfidence,
+            });
+            if (recentDecodesRef.current.length > 8) recentDecodesRef.current.shift();
+          }
         }
+        // The classifier is an optional voter; running ONNX on fused frames
+        // keeps the main thread free during the per-frame live decoding.
         const verdict =
-          kind === "full" ? await classifyDigitCells(result.valueCells) : null;
+          kind === "full" && fused ? await classifyDigitCells(result.valueCells) : null;
         if (verdict && verdict.status !== lastClassifierStatus) {
           lastClassifierStatus = verdict.status;
           recordOcrDiagnostic({
@@ -1179,14 +1230,24 @@ export function MeterCamera({
           }
           const previousQuad = detectedQuadRef.current;
           detectedQuadRef.current = result.corners;
+          // Stability clock: the quad must stay within tolerance for
+          // AUTO_CAPTURE.stableMs before a shot is allowed.
+          if (
+            !previousQuad ||
+            !quadsWithin(previousQuad, result.corners, AUTO_CAPTURE.quadTolerance)
+          ) {
+            stableSinceRef.current = performance.now();
+          } else if (stableSinceRef.current === 0) {
+            stableSinceRef.current = performance.now();
+          }
           // Re-rendering the overlay on every frame (30-60 fps) is pure
           // overhead; only push a new quad when it actually moved.
           if (quadsDiffer(previousQuad, result.corners)) setDetectedQuad(result.corners);
           setTrackingStatus("locked");
         } else {
           if (lostTrackingAtRef.current === null) lostTrackingAtRef.current = performance.now();
-          quadStreakRef.current = 0;
-          sawDigitsAtRef.current = 0;
+          stableSinceRef.current = 0;
+          recentDecodesRef.current = [];
           if (detectedQuadRef.current) {
             reader.reset(performance.now());
             liveLogRef.current = { value: false, date: false };
@@ -1199,8 +1260,7 @@ export function MeterCamera({
         if (wantDecode && result.warped && result.quality) {
           const gate = reader.observeQuality(result.quality, decoding);
           lastGateRef.current = gate;
-          setLiveGuidance(gate.guidance);
-          setLiveQuality(gate.score);
+          pushGuidance(gate.guidance, gate.score);
           if (gate.accept) {
             const gray: GrayFrame = {
               data: new Uint8Array(result.warped.buffer).slice(),
@@ -1377,6 +1437,9 @@ export function MeterCamera({
     stopStream();
     detectorRef.current?.dispose();
     detectorRef.current = null;
+    // The decoder worker is shared with the batch page and is recreated on
+    // demand; closing the camera must not leave worker threads alive.
+    disposeSevenSegmentWorker();
     setStatus("stopped");
     setLiveReading(null);
     setTrackingStatus("idle");

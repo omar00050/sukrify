@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parseMeterDate, parseMeterTime } from "@/lib/ocr/meter-parser";
+import { parseMeterDate, parseMeterTime, parseMeterValue } from "@/lib/ocr/meter-parser";
 import type { AiFailureReason, AiReading } from "@/lib/ocr/ai/types";
 
 const MD_PATTERN = /^(\d{1,2})\s*[-/.]\s*(\d{1,2})$/;
@@ -50,9 +50,37 @@ function parseNumeric(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   const raw = text(value);
   if (!raw) return null;
-  if (!/^\d+(?:\.\d+)?$/.test(raw)) return null;
-  const parsed = Number(raw);
+  // Models often append the unit ("174 mg/dL", "9.6 mmol/L") or use a comma
+  // decimal ("9,6"). Extract the number instead of rejecting the answer.
+  const normalized = raw.replace(/(\d),(\d)/g, "$1.$2");
+  const match = normalized.match(/-?\d+(?:\.\d+)?/);
+  if (!match) return null;
+  const parsed = Number(match[0]);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function unitFromText(value: unknown): "mg/dL" | "mmol/L" | null {
+  const raw = text(value)?.toLowerCase() ?? "";
+  if (!raw) return null;
+  if (raw.includes("mmol")) return "mmol/L";
+  if (/mg\s*\/?\s*dl|\bmg\b/.test(raw)) return "mg/dL";
+  return null;
+}
+
+function unwrapAnswer(answer: Record<string, unknown>): Record<string, unknown> {
+  for (const key of ["reading", "result", "answer", "data"]) {
+    const nested = answer[key];
+    if (
+      nested &&
+      typeof nested === "object" &&
+      !Array.isArray(nested) &&
+      ("value" in (nested as Record<string, unknown>) ||
+        "special" in (nested as Record<string, unknown>))
+    ) {
+      return { ...answer, ...(nested as Record<string, unknown>) };
+    }
+  }
+  return answer;
 }
 
 function parseConfidence(value: unknown): number {
@@ -75,23 +103,38 @@ export function validateAiAnswer(raw: unknown): ValidatedAiAnswer {
         ? (raw as Record<string, unknown>)
         : null;
   if (!answer) return { reason: "invalid_json" };
-  const parsedAnswer = aiAnswerSchema.safeParse(answer);
+  const parsedAnswer = aiAnswerSchema.safeParse(unwrapAnswer(answer));
   if (!parsedAnswer.success) return { reason: "invalid_answer" };
   const answerData = parsedAnswer.data;
 
   const valueText = text(answerData.value);
   let special: "HI" | "LO" | null = null;
-  if (valueText && /^hi$/i.test(valueText)) special = "HI";
-  else if (valueText && /^lo$/i.test(valueText)) special = "LO";
+  if (valueText && /^(hi|high|h1|h\|)$/i.test(valueText)) special = "HI";
+  else if (valueText && /^(lo|low|l0)$/i.test(valueText)) special = "LO";
 
-  const unit = normalizeUnit(answerData.unit);
+  let unit = normalizeUnit(answerData.unit) ?? unitFromText(answerData.value);
   let value: number | null = null;
   if (!special) {
     const numeric = parseNumeric(answerData.value);
-    if (numeric == null) return { reason: "no_value" };
-    const mg = unit === "mmol/L" ? Math.round(numeric * 18) : Math.round(numeric);
-    if (!Number.isInteger(mg) || mg < 20 || mg > 600) return { reason: "invalid_answer" };
-    value = mg;
+    let mg = numeric == null ? null : unit === "mmol/L" ? Math.round(numeric * 18) : Math.round(numeric);
+    if (mg == null || mg < 20 || mg > 600) {
+      // Models sometimes space the digits ("1 7 4") or mix labels into the
+      // value; the meter parser already knows how to recover those.
+      const recovered = parseMeterValue(valueText ?? "");
+      if (recovered.special) {
+        special = recovered.special;
+        mg = null;
+        unit = null;
+      } else if (recovered.value != null) {
+        mg = recovered.value;
+        unit = unit ?? "mg/dL";
+      }
+    }
+    if (!special) {
+      if (mg == null) return { reason: "no_value" };
+      if (!Number.isInteger(mg) || mg < 20 || mg > 600) return { reason: "invalid_answer" };
+      value = mg;
+    }
   }
 
   let date: AiReading["date"] = null;

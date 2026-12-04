@@ -89,6 +89,18 @@ describe("Gemini IPv4-only transport", () => {
     const { url, init } = mocks.fetchCalls[0]!;
     expect(url).toContain("generativelanguage.googleapis.com");
 
+    // Provider request structure: prompt + inline image, strict JSON output.
+    const body = JSON.parse(String(init.body)) as {
+      contents: Array<{
+        parts: Array<{ text?: string; inline_data?: { mime_type: string; data: string } }>;
+      }>;
+      generationConfig: { responseMimeType: string; temperature: number };
+    };
+    expect(body.contents[0]!.parts[0]!.text).toContain("JSON");
+    expect(body.contents[0]!.parts[1]!.inline_data?.mime_type).toBe("image/jpeg");
+    expect(body.contents[0]!.parts[1]!.inline_data?.data.length).toBeGreaterThan(0);
+    expect(body.generationConfig.responseMimeType).toBe("application/json");
+
     const agent = geminiIpv4Agent();
     expect(init.dispatcher).toBe(agent);
     expect((agent as unknown as { options: { connect: { family: number } } }).options).toMatchObject({

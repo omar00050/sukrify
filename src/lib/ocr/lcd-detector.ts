@@ -32,6 +32,7 @@ export interface LcdWarpResult {
   ocrBlob: Blob;
   width: number;
   height: number;
+  quality?: { sharpness: number; glare: number };
 }
 
 interface Pending {
