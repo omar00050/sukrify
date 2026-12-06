@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "@/i18n/navigation";
 import { usePathname } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
-import { Heart } from "lucide-react";
+import { Facebook, Heart } from "lucide-react";
 import { Logo, LogoMark } from "@/components/brand/logo";
+import { SITE_CONFIG } from "@/config/site";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { cn } from "@/lib/utils";
@@ -159,6 +160,13 @@ function CompactFooter() {
           <Link href="/terms" className="transition-colors hover:text-primary">
             {t("terms")}
           </Link>
+          <a
+            href={`mailto:${SITE_CONFIG.contactEmail}`}
+            dir="ltr"
+            className="transition-colors hover:text-primary"
+          >
+            {SITE_CONFIG.contactEmail}
+          </a>
         </nav>
         <Credits year={year} />
       </div>
@@ -186,6 +194,24 @@ export function SiteFooter() {
             <Logo height={30} />
             <p className="text-[12px] leading-6 text-muted-foreground">{t("tagline")}</p>
             <p className="text-[11px] leading-5 text-muted-foreground/85">{t("disclaimer")}</p>
+            <div className="flex flex-col gap-1.5 text-[12px]">
+              <a
+                href={SITE_CONFIG.facebookUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 font-medium text-primary underline-offset-4 hover:underline"
+              >
+                <Facebook className="h-4 w-4" aria-hidden="true" />
+                {t("followUs")}
+              </a>
+              <a
+                href={`mailto:${SITE_CONFIG.contactEmail}`}
+                dir="ltr"
+                className="text-muted-foreground underline-offset-4 hover:text-primary hover:underline"
+              >
+                {SITE_CONFIG.contactEmail}
+              </a>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <LanguageSwitcher />
               <ThemeToggle />
@@ -224,6 +250,9 @@ export function SiteFooter() {
               </li>
               <li>
                 <FooterLink href="/guide#faq">{t("faq")}</FooterLink>
+              </li>
+              <li>
+                <FooterLink href="/diabetes">{t("diabetesGuide")}</FooterLink>
               </li>
             </ul>
           </div>

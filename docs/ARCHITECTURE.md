@@ -52,21 +52,23 @@ src/
 │   ├── sitemap/          # HTML site map
 │   ├── og/               # dynamic Open Graph renderer (next/og)
 │   └── ...               # about, terms, privacy, login, signup, settings
-├── components/
+│   ├── components/
 │   ├── brand/            # Optimized logo lockups and mark (source in newLogo/)
 │   ├── layout/           # header, footer, language and theme switches
-│   ├── landing/          # marketing page sections
-│   ├── batch/            # batch workspace, drafts, AI status
-│   ├── profile/          # charts, readings, share, PDF, settings
-│   ├── contributors/     # access and contributor-reading dialogs
-│   ├── pwa/              # install UI and banners
-│   └── notifications/    # push prompts and viewer notifications
+│   ├── auth/             # sign-in/up form, Google button, Turnstile, verify banner
+│   ├── account/          # account settings, security, OCR sharing
+│   ├── admin/            # analytics, AI health, account management
+│   └── ...
+├── config/
+│   └── site.ts           # support/contact emails, Facebook link (not env-driven)
 ├── content/              # typed Arabic/English copy (pages, legal, guide, SEO)
 ├── lib/
 │   ├── data/             # DataRepository + local/remote implementations
+│   ├── email/            # SMTP EmailService + table-based AR/EN templates
+│   ├── security/         # OTPs, reset tokens, session registry, Google linking
 │   ├── ocr/              # tracker, decoder, hybrid extractor, AI chain
 │   ├── pdf/              # RTL report document
-│   ├── auth.ts           # Auth.js configuration
+│   ├── auth.ts           # Auth.js configuration (credentials + optional Google)
 │   ├── env.ts            # Zod environment validation
 │   ├── seo.ts            # metadata, JSON-LD, OG URLs, breadcrumbs
 │   └── ...
@@ -100,6 +102,24 @@ Key points:
 - `InsulinType.archived` hides a type from new entries while keeping historical doses (`InsulinDose` uses `onDelete: Restrict`).
 - `ProviderKeyState` stores only provider/model/key index, timestamps, counts, and a reason. Key values are never persisted.
 - `Visit` stores first-party analytics with a salted IP hash and no raw address.
+
+Account, email, and security tables:
+
+- `User` adds `emailVerified`, `hasPassword` (false for Google-only accounts), `googleId`, `image`, `suspendedAt`/`suspensionReason`, `sessionVersion`, and `lastSignInAt`. Existing accounts are marked verified by the migration; new password sign-ups start unverified.
+- `UserSession` is a per-device registry. The JWT stores its random `sid`; "revoke other sessions" (email change) revokes every other row while the current session stays valid.
+- `EmailOtp` stores HMAC-SHA256 hashes of 6-digit codes (10-minute expiry, 5 attempts, 60-second resend cooldown) for email verification, email change, self deletion, and admin deletion. The code itself is never stored.
+- `PasswordResetToken` stores only a hash of the random link token (1-hour expiry, single use). A successful reset bumps `sessionVersion`, so all existing JWTs are rejected on their next request.
+- `AdminAuditLog` snapshots admin/target emails so the log survives account deletion; `AnonymousProfileEvent` stores one random device-generated id plus the creation time for local-mode profile counts, and nothing else.
+
+## Accounts, email, and security
+
+- Auth.js uses JWT sessions. Every session refresh checks `User.suspendedAt`, `User.sessionVersion`, and the `UserSession` row, so suspension, password reset, Google takeover, and "sign out of all devices" revoke access immediately (the jwt callback returns `null`, which clears the cookie).
+- Password reset, suspension, takeover, and sign-out-all bump `sessionVersion`; changing the email revokes only the other `UserSession` rows.
+- Email flows (verification, resend, forgot/reset password, change email, deletion code, notices, admin actions) run through the server-only `EmailService` (nodemailer). Templates are table-based with inline styles, AR/EN copy, a plain-text alternative, and a dark-mode style block. When `SMTP_HOST`/`MAIL_FROM` are empty the service is disabled and every email-dependent UI element is hidden.
+- Google is registered only when `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are set. Linking rules live in `lib/security/google-linking.ts`: verified match → link; unverified match → takeover (new unusable password hash, verified email, revoked sessions, notice email); no match → new verified account. In-app browsers are detected client-side and shown an "open in browser" prompt.
+- Cloudflare Turnstile is verified server-side only when both keys are configured; otherwise no widget renders and no check runs.
+- `/admin/management` is restricted to `ADMIN_EMAILS` (everyone else gets 404). It shows counts only, supports search/sort/pagination, expandable per-profile counts, suspend/unsuspend with a required reason, manual verification, resend verification, reset links, deletion that requires the target email plus a code sent to the acting admin, and an audit log. The admin AI health check also verifies the SMTP connection.
+- Local-mode profile creation sends one anonymous event (random device id + creation time) to `/api/anonymous-profile`; no IP, user agent, name, or reading is stored with it.
 
 ## Local vs account storage
 
@@ -137,6 +157,7 @@ flowchart LR
 - `/api/track` records page views with a salted IP hash, session ID, referrer, UTM fields, country (offline `geoip-lite`), device/browser/OS, and locale.
 - There are no cookies for analytics and no third-party scripts.
 - `/admin/analytics` is restricted by `ADMIN_EMAILS` and shows traffic, signups by campaign, and AI usage (on-device vs providers), including per-key request stats and current provider key state. All analytics can be disabled by leaving `ADMIN_EMAILS` empty.
+- `/admin/management` shows account totals, anonymous local-profile counts with a 30-day chart, a counts-only accounts table (search/sort/pagination with expandable per-profile counts), audited admin actions, and an SMTP test email button. Reading values, notes, and health data are never rendered there.
 
 ## i18n, RTL, and theming
 
@@ -165,7 +186,7 @@ flowchart LR
 
 - The build is reproducible from a clean checkout; generated artifacts (`dist-server`, `public/sw.js`, `public/opencv`, `public/ocr`) are gitignored.
 - PM2 runs `dist-server/server.cjs` in fork mode (one process) because SQLite is a single writer. Nginx terminates TLS, serves as a reverse proxy, and upgrades WebSocket connections.
-- Environment variables are validated by Zod in `src/lib/env.ts` both at build time (`next.config.ts`) and at server start, so a bad configuration fails fast.
+- Environment variables are validated by Zod in `src/lib/env.ts` both at build time (`next.config.ts`) and at server start, so a bad configuration fails fast. SMTP, Google, and Turnstile pairs must be set together or not at all; missing pairs leave their features fully hidden.
 - The old host `sokra.farghaly.dev` is redirected with a 301 to the configured `NEXT_PUBLIC_APP_URL` in `server.ts`, preserving path and query.
 
 See [DEPLOYMENT.md](./DEPLOYMENT.md) for the full Ubuntu/Nginx/PM2/backup runbook.

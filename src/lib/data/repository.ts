@@ -18,6 +18,7 @@ import {
   getLocalSnapshot,
   setLocalSnapshot,
 } from "@/lib/data/local-store";
+import { recordAnonymousLocalProfileCreated } from "@/lib/anonymous-profile-events";
 import { DataError } from "@/lib/data/errors";
 
 export interface DataRepository {
@@ -96,6 +97,7 @@ class LocalRepository implements DataRepository {
     const snapshot = getLocalSnapshot();
     snapshot.patients.push(patient);
     setLocalSnapshot(snapshot);
+    recordAnonymousLocalProfileCreated();
     return summaryFromLocal(patient);
   }
 

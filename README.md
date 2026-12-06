@@ -114,6 +114,9 @@ More in the [user guide](https://sukrify.com/guide).
 **Privacy, sync, and reliability**
 
 - Local mode with no account, or account mode with SQLite sync and local-to-account migration.
+- Optional email verification (6-digit codes), password reset links, email change, and account deletion by emailed code. All email features disappear entirely when SMTP is not configured.
+- Session revocation on password reset, suspension, takeover, and "sign out of all devices"; optional Google sign-in and Cloudflare Turnstile, both enabled only when their keys are set.
+- Admin account management (`/admin/management`): totals, searchable accounts, suspend/unsuspend with a required reason, manual verification, password reset links, audited actions, and emailed test checks — counts only, never health data.
 - Web Push notifications for contributor activity and approvals (Android and installed iOS 16.4+ PWAs).
 - Installable PWA with offline shell and safe cache migration across app versions.
 - First-party analytics with a salted IP hash, no cookies, and no third-party scripts.
@@ -166,7 +169,13 @@ Full runbook, backups, HTTPS, and updates: [docs/DEPLOYMENT.md](./docs/DEPLOYMEN
 | `AUTH_URL` | Yes | Public origin used by Auth.js, for example `https://sukrify.com`. |
 | `NEXT_PUBLIC_APP_URL` | Yes | Public origin for canonical URLs, OG images, and legacy-host redirects. Inlined at build time. |
 | `ANALYTICS_SALT` | Yes | Salt for hashing visitor IPs (16+ characters). |
-| `ADMIN_EMAILS` | No | Comma-separated emails allowed to open `/admin/analytics`. Empty disables the dashboard. |
+| `ADMIN_EMAILS` | No | Comma-separated emails allowed to open `/admin/analytics` and `/admin/management`. Empty disables both dashboards. |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | No | SMTP for all transactional email. Leave empty to disable every email feature (verification banner and email actions stay hidden). |
+| `MAIL_FROM` | No | Sender for all email, e.g. `Sukrify <noreply@sukrify.com>`. Required when SMTP is configured. |
+| `MAIL_REPLY_TO` | No | Support/Reply-To address. Defaults to `support@sukrify.com`. |
+| `MAIL_BRAND_NAME` | No | Brand name used in email subjects and templates. Defaults to `Sukrify`. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No | Google sign-in. Both empty hides every Google option. Redirect URI: `{AUTH_URL}/api/auth/callback/google`. |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | No | Cloudflare Turnstile captcha on sign-up, repeated sign-in failures, forgot password, resend code, and change email. Both empty disables the widget and the check. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | No | Web Push. Set all three or none. |
 | `GOOGLE_SITE_VERIFICATION` | No | Search Console verification content value. |
 | `OPENROUTER_API_KEY` | No | Free OpenRouter vision models. |

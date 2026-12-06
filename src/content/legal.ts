@@ -27,10 +27,11 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
     intro:
       "نريد أن تكون هذه الشروط واضحة وسهلة القراءة. باستخدام سُكريفاي، فإنك توافق على ما ورد أدناه. إن لم توافق، فيرجى عدم استخدام التطبيق.",
     effectiveLabel: "تاريخ السريان",
-    effectiveDate: "2 ديسمبر 2026",
+    effectiveDate: "6 ديسمبر 2026",
     tocLabel: "محتويات الصفحة",
     contactLabel: "التواصل",
-    contactBody: "لأي سؤال حول هذه الشروط، تواصل معنا عبر موقع DevXor Team.",
+    contactBody:
+      "لأي سؤال حول هذه الشروط، راسل الدعم على support@sukrify.com، وللاستفسارات العامة contact@sukrify.com.",
     contactLinkLabel: "www.devxor.team",
     sections: [
       {
@@ -83,6 +84,30 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
         ],
       },
       {
+        id: "email-verification-ownership",
+        title: "البريد الإلكتروني وملكية الحساب",
+        body: [
+          "عند إنشاء حساب بالبريد وكلمة المرور نرسل رمزاً من ٦ أرقام لتأكيد بريدك. يمكنك استخدام التطبيق قبل التأكيد، مع ظهور تنبيه لتأكيد البريد. إذا كان البريد غير مؤكد وأثبت شخص آخر ملكيته — مثلاً بتسجيل الدخول بـ Google بنفس البريد — فإنه يصبح صاحب الحساب: يُربط الحساب بـ Google، ويُؤكَّد البريد، وتُبطَل كلمة المرور القديمة، وتُسجَّل الخروج من كل الجلسات، ويُرسل إشعار إلى البريد.",
+          "إذا استخدمت Google للدخول إلى حساب مؤكد بنفس البريد، يُربط الحساب تلقائياً، ويمكنك أيضاً ربط أو فصل Google من إعدادات الحساب ما دامت هناك طريقة دخول أخرى.",
+        ],
+      },
+      {
+        id: "emails",
+        title: "رسائل البريد التي نرسلها",
+        body: [
+          "نرسل فقط رسائل خدمية مرتبطة بحسابك: رمز تأكيد البريد، رسالة ترحيب بعد التأكيد، رابط إعادة تعيين كلمة المرور، إشعار تغيير كلمة المرور، رمز تغيير البريد وإشعار إلى البريد القديم، رمز تأكيد حذف الحساب، إشعارات تعليق الحساب أو إعادة تفعيله، وإشعار التأكيد اليدوي للبريد. لا نرسل رسائل تسويقية.",
+          "تصل هذه الرسائل من عنوان لا يُرد عليه (noreply) ويكون الرد موجهاً إلى بريد الدعم. لا تُدرج كلمات المرور أو الرموز في سجلات الخادم.",
+        ],
+      },
+      {
+        id: "suspension",
+        title: "تعليق الحساب",
+        body: [
+          "قد نعلّق حساباً عند إساءة الاستخدام، أو بناءً على طلب صاحبه، أو عند وجود نشاط مشبوه، أو لأسباب أخرى موضحة عند التنفيذ. عند التعليق يُمنع الدخول وتُلغى كل الجلسات وتُخفى الملفات العامة مؤقتاً، مع إمكانية استعادة كل شيء عند إزالة التعليق.",
+          "إذا ظهرت لك رسالة أن الحساب معلّق، تواصل مع الدعم على support@sukrify.com.",
+        ],
+      },
+      {
         id: "availability",
         title: "الخدمة كما هي",
         body: [
@@ -132,10 +157,11 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
     intro:
       "We want these terms to be clear and easy to read. By using Sukrify, you agree to what is described below. If you do not agree, please do not use the app.",
     effectiveLabel: "Effective date",
-    effectiveDate: "December 2, 2026",
+    effectiveDate: "December 6, 2026",
     tocLabel: "On this page",
     contactLabel: "Contact",
-    contactBody: "For questions about these terms, contact us through the DevXor Team website.",
+    contactBody:
+      "For questions about these terms, email support at support@sukrify.com, and for general questions contact@sukrify.com.",
     contactLinkLabel: "www.devxor.team",
     sections: [
       {
@@ -185,6 +211,30 @@ export const TERMS_COPY: Record<AppLocale, LegalCopy> = {
           "The account owner can let other people add readings to a patient profile by sharing a contribution code or QR link. Only share a code with people you trust: anyone signed in with the code can view the full patient profile and add readings until the owner removes them or disables contributions.",
           "Readings added by contributors are marked external and stay pending until the account owner approves or rejects them. The account owner decides who can contribute and reviews everything they add. Contributor names are visible to the account owner and on readings they add, including on the public profile while a reading is pending.",
           "By using a contribution code you confirm that you have permission to record and share the patient's data. The owner can remove your access at any time.",
+        ],
+      },
+      {
+        id: "email-verification-ownership",
+        title: "Email and account ownership",
+        body: [
+          "When you create an account with email and password we send a 6-digit code to confirm your email. You can use the app before confirming, with a visible reminder to confirm. If the email is unverified and someone else proves ownership of it — for example by signing in with Google using the same email — they become the owner of the account: Google is linked, the email is marked verified, the old password is disabled, all sessions are signed out, and the email address is notified.",
+          "If you sign in with Google to a verified account using the same email, Google is linked automatically. You can also link or unlink Google in account settings as long as another sign-in method remains.",
+        ],
+      },
+      {
+        id: "emails",
+        title: "Emails we send",
+        body: [
+          "We send only transactional messages related to your account: email verification codes, a welcome email after verification, password reset links, password changed notices, email-change codes and a notice to the old address, account deletion codes, suspension and unsuspension notices, and manual verification notices. We do not send marketing email.",
+          "Messages are sent from a noreply address with replies directed to the support address. Passwords and codes are never written to server logs.",
+        ],
+      },
+      {
+        id: "suspension",
+        title: "Account suspension",
+        body: [
+          "We may suspend an account for abuse or misuse, at the owner's request, for suspicious activity, or for other reasons explained when the action is taken. While suspended, sign-in is blocked, all sessions are revoked, and public profiles are hidden temporarily. Everything is restored when the suspension is lifted.",
+          "If you see a message that your account is suspended, contact support at support@sukrify.com.",
         ],
       },
       {
@@ -240,10 +290,11 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
     intro:
       "توضح هذه السياسة ما يجمعه سُكريفاي، ولماذا، وكيف يمكنك التحكم في بياناتك. الهدف بسيط: أقل قدر ممكن من البيانات، ووضوح كامل في استخدامها.",
     effectiveLabel: "تاريخ السريان",
-    effectiveDate: "3 ديسمبر 2026",
+    effectiveDate: "6 ديسمبر 2026",
     tocLabel: "محتويات الصفحة",
     contactLabel: "التواصل",
-    contactBody: "لأي سؤال أو طلب يتعلق بالخصوصية، تواصل معنا عبر موقع DevXor Team.",
+    contactBody:
+      "لأي سؤال أو طلب يتعلق بالخصوصية، راسل الدعم على support@sukrify.com، وللاستفسارات العامة contact@sukrify.com.",
     contactLinkLabel: "www.devxor.team",
     sections: [
       {
@@ -251,6 +302,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         title: "الوضع المحلي",
         body: [
           "عند استخدام سُكريفاي دون حساب، تُحفظ الملفات والقراءات والملاحظات والأنواع المخزنة في متصفحك فقط باستخدام التخزين المحلي. لا تُرسل هذه البيانات إلى خادم سُكريفاي.",
+          "الاستثناء الوحيد: عند إنشاء ملف في الوضع المحلي، يُرسل حدث إحصائي مجهول واحد فقط يتكون من معرّف عشوائي يُنشأ على جهازك ووقت الإنشاء. لا يتضمن الحدث الاسم ولا القراءات ولا أي بيانات مريض، ولا نخزّن معه عنوان IP أو بصمة متصفح، ويُستخدم فقط لحساب عدد الملفات المحلية والإحصاءات اليومية.",
           "لأن البيانات محلية، فإن حذف بيانات المتصفح أو استخدام جهاز آخر يعني عدم توفرها هناك. يمكنك تصديرها أو نقلها إلى حساب قبل حذف بيانات المتصفح.",
         ],
       },
@@ -309,6 +361,30 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         ],
       },
       {
+        id: "emails",
+        title: "رسائل البريد التي نرسلها",
+        body: [
+          "نرسل رسائل خدمية فقط: رمز تأكيد البريد الإلكتروني، رسالة ترحيب بعد التأكيد، رابط إعادة تعيين كلمة المرور، إشعار تغيير كلمة المرور، رمز تأكيد تغيير البريد وإشعار إلى البريد القديم، رمز تأكيد حذف الحساب، إشعارات تعليق الحساب أو إعادة تفعيله، وإشعار التأكيد اليدوي عند قيام الدعم بتأكيد البريد. لا نرسل رسائل تسويقية.",
+          "تُرسل الرسائل من عنوان لا يُرد عليه (noreply) ويكون الرد موجهاً إلى بريد الدعم support@sukrify.com، عبر مزوّد بريد SMTP نشغّله بأنفسنا. لا نحتفظ بمحتوى الرسائل في قاعدة البيانات، وتُخزَّن الرموز كبصمات غير قابلة للعكس فقط وتنتهي صلاحيتها تلقائياً.",
+        ],
+      },
+      {
+        id: "google-sign-in",
+        title: "الدخول عبر Google",
+        body: [
+          "عند تفعيل الدخول عبر Google، نحفظ من حساب Google فقط البريد الإلكتروني والاسم ورابط صورة الملف الشخصي، لنربطها بحسابك. لا نصل إلى جهات الاتصال أو الرسائل أو أي بيانات أخرى.",
+          "قواعد الربط: إذا طابق بريد Google حساباً مؤكداً يُربط الحساب تلقائياً؛ وإذا طابق حساباً غير مؤكد فإن Google يثبت ملكية البريد فيصبح صاحب الحساب وتُبطَل كلمة المرور القديمة وتُلغى الجلسات ويُرسل إشعار؛ وإذا لم يوجد حساب يُنشأ حساب جديد مؤكد. يمكنك فصل Google من الإعدادات ما دامت هناك طريقة دخول أخرى.",
+          "إذا حاولت الدخول عبر Google من تطبيق يحتوي متصفحاً داخلياً (مثل واتساب أو فيسبوك) فقد تمنع Google ذلك؛ يظل الدخول بالبريد وكلمة المرور متاحاً، ونعرض تعليمات لفتح الموقع في المتصفح.",
+        ],
+      },
+      {
+        id: "captcha",
+        title: "التحقق البشري (Captcha)",
+        body: [
+          "قد نستخدم Cloudflare Turnstile في التسجيل، وبعد محاولات دخول متكررة فاشلة، وعند طلب استعادة كلمة المرور أو إعادة إرسال رمز التفعيل أو تغيير البريد. عند تفعيله، يتحقق Cloudflare من أن الطلب بشري دون استخدام صور مشوّهة، وقد يعالج بيانات تقنية (مثل عنوان IP وخصائص المتصفح) وفق سياسة Cloudflare. عند عدم تفعيله لا يظهر أي ويدجت ولا يُجرى أي تحقق، وتبقى حدود المعدل مطبقة.",
+        ],
+      },
+      {
         id: "public-profiles",
         title: "الملفات العامة",
         body: [
@@ -354,15 +430,15 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         title: "مدة الاحتفاظ",
         body: [
           "نحتفظ ببيانات الحساب حتى تحذف حسابك. تُحذف الملفات والقراءات المرتبطة بالحساب عند حذفه، وقد تبقى نسخة احتياطية مؤقتة وفق دورة النسخ الاحتياطي (14 يوماً)، وهي محمية بصلاحيات النظام.",
-          "تُحذف سجلات الزيارات المجهولة تلقائياً بعد 12 شهراً.",
+          "تُحذف سجلات الزيارات المجهولة تلقائياً بعد 12 شهراً، وتُحذف أحداث إنشاء الملفات المحلية المجهولة بعد 24 شهراً.",
         ],
       },
       {
         id: "your-rights",
         title: "حقوقك",
         body: [
-          "يمكنك من إعدادات الحساب تنزيل نسخة كاملة من بياناتك بصيغة JSON أو CSV، وحذف حسابك نهائياً مع كل الملفات والقراءات والأنواع والجرعات.",
-          "حذف الحساب لا يمكن التراجع عنه. ننصحك بتصدير بياناتك أولاً. إذا كنت تستخدم الوضع المحلي، يمكنك حذف البيانات من المتصفح مباشرة.",
+          "يمكنك من إعدادات الحساب تنزيل نسخة كاملة من بياناتك (ملفاتك وقراءاتك وجرعات الأنسولين وملاحظاتك) بصيغة JSON، وملف CSV للقراءات متوافق مع Excel بترميز UTF-8، وحذف حسابك نهائياً مع كل الملفات والقراءات والأنواع والجرعات.",
+          "لحذف الحساب نطلب تأكيداً برمز يُرسل إلى بريدك، أو بكلمة المرور الحالية إذا لم تكن خدمة البريد مهيأة. حذف الحساب لا يمكن التراجع عنه. ننصحك بتصدير بياناتك أولاً. إذا كنت تستخدم الوضع المحلي، يمكنك حذف البيانات من المتصفح مباشرة.",
         ],
       },
       {
@@ -380,10 +456,11 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
     intro:
       "This policy explains what Sukrify collects, why, and how you can control your data. The goal is simple: collect as little as possible and be completely clear about how it is used.",
     effectiveLabel: "Effective date",
-    effectiveDate: "December 3, 2026",
+    effectiveDate: "December 6, 2026",
     tocLabel: "On this page",
     contactLabel: "Contact",
-    contactBody: "For any privacy question or request, contact us through the DevXor Team website.",
+    contactBody:
+      "For any privacy question or request, email support at support@sukrify.com, and for general questions contact@sukrify.com.",
     contactLinkLabel: "www.devxor.team",
     sections: [
       {
@@ -391,6 +468,7 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         title: "Local mode",
         body: [
           "When you use Sukrify without an account, your profiles, readings, notes, and insulin types are stored only in your browser's local storage. They are never sent to the Sukrify server.",
+          "The only exception: when a local-mode profile is created, the app sends one anonymous statistical event consisting of a random id generated on your device and the creation time. The event contains no name, readings, or patient data; no IP address or browser fingerprint is stored with it, and it is used only to count local profiles and show daily statistics.",
           "Because the data is local, clearing browser data or using another device means it will not be there. You can export it or move it into an account before clearing browser data.",
         ],
       },
@@ -449,6 +527,30 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         ],
       },
       {
+        id: "emails",
+        title: "Emails we send",
+        body: [
+          "We send transactional email only: email verification codes, a welcome email after verification, password reset links, password changed notices, email-change codes plus a notice to the old address, account deletion codes, suspension and unsuspension notices, and manual verification notices when support confirms an address. We do not send marketing email.",
+          "Messages are sent from a noreply address with replies directed to support@sukrify.com through an SMTP provider we operate. Email content is not stored in the database; codes are stored only as irreversible hashes and expire automatically.",
+        ],
+      },
+      {
+        id: "google-sign-in",
+        title: "Signing in with Google",
+        body: [
+          "When Google sign-in is enabled we store only your Google email address, name, and profile image URL, to link them to your account. We never access your contacts, messages, or other Google data.",
+          "Linking rules: a Google email that matches a verified account is linked automatically; a Google email that matches an unverified account proves ownership, so the Google user takes over the account, the old password is disabled, all sessions are revoked, and the address is notified; with no matching account a new verified account is created. You can unlink Google in settings as long as another sign-in method remains.",
+          "Google may block sign-in from embedded in-app browsers (for example WhatsApp or Facebook); password sign-in keeps working, and we show instructions to open the site in a full browser.",
+        ],
+      },
+      {
+        id: "captcha",
+        title: "Human verification (captcha)",
+        body: [
+          "We may use Cloudflare Turnstile on sign-up, after repeated failed sign-in attempts, and when requesting a password reset, resending a verification code, or changing an email. When enabled, Cloudflare verifies that the request is human without image puzzles and may process technical data such as your IP address and browser properties under Cloudflare's policy. When Turnstile is not configured, no widget appears and no check runs; rate limits still apply.",
+        ],
+      },
+      {
         id: "public-profiles",
         title: "Public profiles",
         body: [
@@ -494,15 +596,15 @@ export const PRIVACY_COPY: Record<AppLocale, LegalCopy> = {
         title: "Retention",
         body: [
           "Account data is kept until you delete your account. Profiles, readings, insulin types, and doses are removed when the account is deleted. Backups are protected by server permissions and rotate out of the backup cycle within 14 days.",
-          "Anonymous visit records are deleted automatically after 12 months.",
+          "Anonymous visit records are deleted automatically after 12 months, and anonymous local-profile creation events are deleted after 24 months.",
         ],
       },
       {
         id: "your-rights",
         title: "Your rights",
         body: [
-          "In account settings, you can download a complete copy of your data as JSON or CSV, and permanently delete your account with all profiles, readings, insulin types, and doses.",
-          "Account deletion cannot be undone. We recommend exporting your data first. If you use local mode, you can delete the data directly from your browser.",
+          "In account settings, you can download a complete copy of your data (profiles, readings, insulin doses, and notes) as JSON, plus a readings CSV that opens cleanly in Excel as UTF-8, and permanently delete your account with all profiles, readings, insulin types, and doses.",
+          "Deletion requires a confirmation code sent to your email, or your current password when email service is not configured. Account deletion cannot be undone. We recommend exporting your data first. If you use local mode, you can delete the data directly from your browser.",
         ],
       },
       {

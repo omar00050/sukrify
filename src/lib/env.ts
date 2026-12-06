@@ -21,6 +21,18 @@ const ENV_KEYS = [
   "OCR_OPENCODE_PER_IMAGE_LIMIT",
   "OCR_SAMPLES_DB_PATH",
   "GOOGLE_SITE_VERIFICATION",
+  "SMTP_HOST",
+  "SMTP_PORT",
+  "SMTP_SECURE",
+  "SMTP_USER",
+  "SMTP_PASS",
+  "MAIL_FROM",
+  "MAIL_REPLY_TO",
+  "MAIL_BRAND_NAME",
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "NEXT_PUBLIC_TURNSTILE_SITE_KEY",
+  "TURNSTILE_SECRET_KEY",
 ] as const;
 
 function optionalInt(defaultValue: number, min: number, max: number) {
@@ -28,6 +40,17 @@ function optionalInt(defaultValue: number, min: number, max: number) {
     (value) => (value === "" || value == null ? undefined : value),
     z.coerce.number().int().min(min).max(max).default(defaultValue),
   );
+}
+
+function optionalBool(defaultValue: boolean) {
+  return z.preprocess((value) => {
+    if (value == null || value === "") return undefined;
+    if (typeof value === "boolean") return value;
+    const normalized = String(value).trim().toLowerCase();
+    if (["true", "1", "yes", "on"].includes(normalized)) return true;
+    if (["false", "0", "no", "off"].includes(normalized)) return false;
+    return value;
+  }, z.boolean().default(defaultValue));
 }
 
 function literalQuoted(value: string | undefined): boolean {
@@ -105,7 +128,45 @@ export const envSchema = z.object({
   OCR_OPENCODE_PER_IMAGE_LIMIT: optionalInt(3, 1, 100),
   OCR_SAMPLES_DB_PATH: z.string().trim().default(""),
   GOOGLE_SITE_VERIFICATION: z.string().trim().default(""),
+  SMTP_HOST: z.string().trim().default(""),
+  SMTP_PORT: optionalInt(587, 1, 65535),
+  SMTP_SECURE: optionalBool(false),
+  SMTP_USER: z.string().trim().default(""),
+  SMTP_PASS: z.string().default(""),
+  MAIL_FROM: z.string().trim().default(""),
+  MAIL_REPLY_TO: z.string().trim().default("support@sukrify.com"),
+  MAIL_BRAND_NAME: z.string().trim().default("Sukrify"),
+  GOOGLE_CLIENT_ID: z.string().trim().default(""),
+  GOOGLE_CLIENT_SECRET: z.string().default(""),
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: z.string().trim().default(""),
+  TURNSTILE_SECRET_KEY: z.string().default(""),
 }).superRefine((env, context) => {
+  if ((env.SMTP_USER.length > 0) !== (env.SMTP_PASS.length > 0)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "SMTP_USER and SMTP_PASS must both be set, or both be empty",
+    });
+  }
+  if (env.SMTP_HOST && !env.MAIL_FROM) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["MAIL_FROM"],
+      message: "MAIL_FROM is required when SMTP_HOST is set",
+    });
+  }
+  if (Boolean(env.GOOGLE_CLIENT_ID) !== Boolean(env.GOOGLE_CLIENT_SECRET)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must both be set to enable Google sign-in",
+    });
+  }
+  if (Boolean(env.NEXT_PUBLIC_TURNSTILE_SITE_KEY) !== Boolean(env.TURNSTILE_SECRET_KEY)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "NEXT_PUBLIC_TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must both be set to enable Cloudflare Turnstile",
+    });
+  }
   const keysConfigured = Boolean(env.VAPID_PUBLIC_KEY || env.VAPID_PRIVATE_KEY);
   if (keysConfigured && !(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY)) {
     context.addIssue({

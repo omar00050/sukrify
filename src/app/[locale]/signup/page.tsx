@@ -4,6 +4,8 @@ import { getLocale } from "next-intl/server";
 import { auth } from "@/lib/auth";
 import { AuthForm } from "@/components/auth/auth-form";
 import { buildPageMetadata } from "@/lib/seo";
+import { isEmailConfigured, emailSupportAddress } from "@/lib/email/service";
+import { isGoogleConfigured } from "@/lib/google-oauth";
 import type { AppLocale } from "@/lib/dates";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -13,9 +15,14 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function SignupPage() {
   const session = await auth();
-  if (session?.user?.id) {
-    const locale = (await getLocale()) as AppLocale;
-    redirect(`/${locale}/dashboard`);
-  }
-  return <AuthForm mode="signup" />;
+  const locale = (await getLocale()) as AppLocale;
+  if (session?.user?.id) redirect(`/${locale}/dashboard`);
+  return (
+    <AuthForm
+      mode="signup"
+      googleEnabled={isGoogleConfigured()}
+      emailEnabled={isEmailConfigured()}
+      supportEmail={emailSupportAddress()}
+    />
+  );
 }

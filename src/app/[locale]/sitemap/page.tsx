@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Link } from "@/i18n/navigation";
 import { getLocale } from "next-intl/server";
-import { ArrowUpRight, FileText, Globe2, Map, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, FileText, Globe2, HeartPulse, Map, ShieldCheck } from "lucide-react";
 import { JsonLd } from "@/components/seo/json-ld";
 import { GUIDE_SECTIONS, guideCopy } from "@/content/guide";
 import { breadcrumbStructuredData, buildPageMetadata, siteName } from "@/lib/seo";
@@ -21,12 +21,21 @@ const UI = {
     home: "الرئيسية",
     main: "الصفحات الرئيسية",
     guide: "دليل الاستخدام",
+    diabetes: "دليل السكري",
     legal: "القانونية والثقة",
     technical: "تقني",
     links: {
       "/": "الرئيسية",
       "/dashboard": "لوحة التحكم",
       "/guide": "دليل الاستخدام",
+      "/diabetes": "دليل السكري",
+      "/diabetes/what-is-diabetes": "ما هو السكري؟",
+      "/diabetes/types": "أنواع السكري",
+      "/diabetes/symptoms": "أعراض السكري",
+      "/diabetes/blood-sugar-levels": "معدل السكر الطبيعي",
+      "/diabetes/hba1c": "السكر التراكمي HbA1c",
+      "/diabetes/high-and-low": "هبوط السكر وارتفاعه",
+      "/diabetes/measure-at-home": "قياس السكر في المنزل",
       "/about": "عن سُكريفاي",
       "/login": "تسجيل الدخول",
       "/signup": "إنشاء حساب",
@@ -54,12 +63,21 @@ const UI = {
     home: "Home",
     main: "Main pages",
     guide: "User guide",
+    diabetes: "Diabetes guide",
     legal: "Legal and trust",
     technical: "Technical",
     links: {
       "/": "Home",
       "/dashboard": "Dashboard",
       "/guide": "User guide",
+      "/diabetes": "Diabetes guide",
+      "/diabetes/what-is-diabetes": "What is diabetes?",
+      "/diabetes/types": "Types of diabetes",
+      "/diabetes/symptoms": "Diabetes symptoms",
+      "/diabetes/blood-sugar-levels": "Normal blood sugar levels",
+      "/diabetes/hba1c": "HbA1c (A1C)",
+      "/diabetes/high-and-low": "High and low blood sugar",
+      "/diabetes/measure-at-home": "Checking at home",
       "/about": "About Sukrify",
       "/login": "Sign in",
       "/signup": "Create account",
@@ -82,6 +100,16 @@ const UI = {
 } as const;
 
 const MAIN_PAGES = ["/", "/dashboard", "/guide", "/about", "/login", "/signup"] as const;
+const DIABETES_LINKS = [
+  "/diabetes",
+  "/diabetes/what-is-diabetes",
+  "/diabetes/types",
+  "/diabetes/symptoms",
+  "/diabetes/blood-sugar-levels",
+  "/diabetes/hba1c",
+  "/diabetes/high-and-low",
+  "/diabetes/measure-at-home",
+] as const;
 const LEGAL_PAGES = ["/terms", "/privacy", "/LICENSE.txt"] as const;
 const TECH_FILES = ["/sitemap.xml", "/robots.txt", "/manifest.webmanifest"] as const;
 
@@ -92,6 +120,7 @@ export default async function SiteMapPage() {
   const breadcrumb = breadcrumbStructuredData("sitemap", locale);
   const groups = [
     { id: "main", title: copy.main, icon: Map, links: MAIN_PAGES.map((href) => ({ href, label: copy.links[href] })) },
+    { id: "diabetes", title: copy.diabetes, icon: HeartPulse, links: DIABETES_LINKS.map((href) => ({ href, label: copy.links[href] })) },
     { id: "legal", title: copy.legal, icon: ShieldCheck, links: LEGAL_PAGES.map((href) => ({ href, label: copy.links[href] })) },
     { id: "technical", title: copy.technical, icon: FileText, links: TECH_FILES.map((href) => ({ href, label: copy.links[href] })) },
   ];

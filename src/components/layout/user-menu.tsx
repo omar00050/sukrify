@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
-import { BarChart3, LayoutDashboard, LogOut, Settings2 } from "lucide-react";
+import { BarChart3, LayoutDashboard, LogOut, Settings2, UsersRound } from "lucide-react";
 import { clearUserPageCaches, schedulePageCacheClearAfterNavigation } from "@/lib/client-cache";
 import {
   DropdownMenu,
@@ -92,12 +92,20 @@ export function UserMenu() {
           </Link>
         </DropdownMenuItem>
         {session.user.isAdmin ? (
-          <DropdownMenuItem asChild>
-            <Link href="/admin/analytics">
-              <BarChart3 />
-              {nav("analytics")}
-            </Link>
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem asChild>
+              <Link href="/admin/analytics">
+                <BarChart3 />
+                {nav("analytics")}
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/admin/management">
+                <UsersRound />
+                {nav("management")}
+              </Link>
+            </DropdownMenuItem>
+          </>
         ) : null}
         <DropdownMenuItem
           onSelect={() => {

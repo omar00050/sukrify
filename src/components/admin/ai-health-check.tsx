@@ -19,6 +19,13 @@ interface HealthResult {
   errorMessage: string | null;
 }
 
+interface SmtpHealth {
+  configured: boolean;
+  reachable: boolean;
+  latencyMs: number;
+  errorMessage: string | null;
+}
+
 function formatCooldown(ms: number): string {
   if (ms <= 0) return "-";
   const minutes = Math.ceil(ms / 60_000);
@@ -40,6 +47,7 @@ export function AiHealthCheck() {
   const t = useTranslations("AdminAnalytics");
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<HealthResult[] | null>(null);
+  const [smtp, setSmtp] = useState<SmtpHealth | null>(null);
   const [error, setError] = useState(false);
 
   async function run() {
@@ -49,8 +57,12 @@ export function AiHealthCheck() {
     try {
       const response = await fetch("/api/admin/ai-health", { method: "POST" });
       if (!response.ok) throw new Error("http");
-      const payload = (await response.json()) as { results?: HealthResult[] };
+      const payload = (await response.json()) as {
+        results?: HealthResult[];
+        smtp?: SmtpHealth;
+      };
       setResults(payload.results ?? []);
+      setSmtp(payload.smtp ?? null);
     } catch {
       setError(true);
     } finally {
@@ -126,6 +138,34 @@ export function AiHealthCheck() {
               ))}
             </tbody>
           </table>
+        </div>
+      ) : null}
+      {smtp ? (
+        <div className="mt-3 rounded-lg border border-border/60 bg-background/70 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+            <span className="font-semibold">{t("smtpLabel")}</span>
+            {!smtp.configured ? (
+              <span className="text-muted-foreground">{t("smtpNotConfigured")}</span>
+            ) : smtp.reachable ? (
+              <span className="text-status-inRange">{t("smtpOk")}</span>
+            ) : (
+              <span className="text-destructive">{t("smtpError")}</span>
+            )}
+            {smtp.configured ? (
+              <span className="numeric text-muted-foreground">
+                {smtp.latencyMs} ms
+              </span>
+            ) : null}
+            {smtp.configured && !smtp.reachable && smtp.errorMessage ? (
+              <span
+                dir="ltr"
+                className="max-w-[420px] break-words text-[10px] text-muted-foreground"
+                title={smtp.errorMessage}
+              >
+                {smtp.errorMessage}
+              </span>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { seoFor, SEO_PAGES, type SeoPage } from "@/content/seo";
+import { SITE_CONFIG } from "@/config/site";
 import type { AppLocale } from "@/lib/dates";
 
 export const SITE_NAME = "Sukrify";
@@ -110,6 +111,7 @@ export function structuredData(locale: AppLocale = "ar") {
     name: ORGANIZATION_NAME,
     url: ORGANIZATION_URL,
     logo: `${base}/icons/icon-512.png`,
+    sameAs: [SITE_CONFIG.facebookUrl],
     founder: {
       "@type": "Person",
       name: AUTHOR_NAME,

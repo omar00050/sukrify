@@ -9,6 +9,7 @@ import {
   Check,
   Cloud,
   Compass,
+  HeartPulse,
   Images,
   LineChart,
   LockKeyhole,
@@ -371,9 +372,10 @@ export function LandingPage() {
                   {t("contentDesc")}
                 </p>
               </div>
-              <div className="mt-4 grid gap-2 sm:mt-0 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="mt-4 grid gap-2 sm:mt-0 sm:grid-cols-2 lg:grid-cols-5">
                 {[
                   { href: "/guide", label: nav("guide"), icon: Compass },
+                  { href: "/diabetes", label: t("diabetesLink"), icon: HeartPulse },
                   { href: "/about", label: t("aboutLink"), icon: BookOpen },
                   { href: "/terms", label: t("termsLink"), icon: Scale },
                   { href: "/privacy", label: t("privacyLink"), icon: ShieldCheck },

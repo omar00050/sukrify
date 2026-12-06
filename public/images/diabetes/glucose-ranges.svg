@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="675" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F8FBFF"/>
+      <stop offset="1" stop-color="#EDF4FF"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-25%" width="130%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#00246C" flood-opacity="0.10"/>
+    </filter>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" stroke="#DFEAF8" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="green" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#BBF7D0"/><stop offset="1" stop-color="#86EFAC"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#FDE68A"/><stop offset="1" stop-color="#FCD34D"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#FDBA74"/><stop offset="1" stop-color="#FB923C"/>
+    </linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#FCA5A5"/><stop offset="1" stop-color="#F87171"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="675" rx="28" fill="url(#bg)"/>
+  <rect width="1200" height="675" rx="28" fill="url(#grid)" opacity="0.5"/>
+  <circle cx="1080" cy="90" r="150" fill="#E2ECFF" opacity="0.8"/>
+  <circle cx="110" cy="640" r="130" fill="#DFF4F7" opacity="0.75"/>
+
+  <g filter="url(#shadow)">
+    <rect x="70" y="80" width="1060" height="245" rx="28" fill="#FFFFFF"/>
+    <rect x="70" y="80" width="1060" height="245" rx="28" stroke="#E3ECF7"/>
+  </g>
+  <rect x="70" y="355" width="1060" height="245" rx="28" fill="#FFFFFF" filter="url(#shadow)"/>
+  <rect x="70" y="355" width="1060" height="245" rx="28" stroke="#E3ECF7"/>
+
+  <circle cx="150" cy="180" r="38" fill="#E8F0FF"/>
+  <path d="M150 158a22 22 0 1 0 20 31 24 24 0 1 1-20-31z" fill="#00246C"/>
+  <rect x="118" y="228" width="64" height="28" rx="14" fill="#00246C"/>
+  <text x="150" y="248" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#FFFFFF">8h</text>
+  <text x="150" y="292" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#53647F">mg/dL</text>
+
+  <circle cx="150" cy="455" r="38" fill="#E8F0FF"/>
+  <text x="150" y="463" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" font-weight="800" fill="#00246C">A1C</text>
+  <rect x="118" y="503" width="64" height="28" rx="14" fill="#00246C"/>
+  <text x="150" y="523" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#FFFFFF">%</text>
+
+  <g>
+    <rect x="300" y="153" width="146.25" height="70" rx="12" fill="url(#red)"/>
+    <rect x="446.25" y="153" width="146.25" height="70" fill="url(#green)"/>
+    <rect x="592.5" y="153" width="126.75" height="70" fill="url(#amber)"/>
+    <rect x="719.25" y="153" width="360.75" height="70" rx="12" fill="url(#orange)"/>
+    <rect x="300" y="153" width="780" height="70" rx="12" stroke="#FFFFFF" stroke-width="6"/>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#334155">
+    <text x="446" y="252" text-anchor="middle">70</text>
+    <text x="592" y="252" text-anchor="middle">100</text>
+    <text x="719" y="252" text-anchor="middle">126</text>
+    <text x="1080" y="252" text-anchor="middle">200</text>
+  </g>
+  <g stroke="#94A3B8" stroke-width="2">
+    <path d="M446 223v14"/>
+    <path d="M592 223v14"/>
+    <path d="M719 223v14"/>
+    <path d="M1080 223v14"/>
+  </g>
+
+  <g>
+    <rect x="300" y="428" width="221" height="70" rx="12" fill="url(#green)"/>
+    <rect x="521" y="428" width="104" height="70" fill="url(#amber)"/>
+    <rect x="625" y="428" width="455" height="70" rx="12" fill="url(#orange)"/>
+    <rect x="300" y="428" width="780" height="70" rx="12" stroke="#FFFFFF" stroke-width="6"/>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="19" font-weight="700" fill="#334155">
+    <text x="300" y="527" text-anchor="middle">4.0</text>
+    <text x="521" y="527" text-anchor="middle">5.7</text>
+    <text x="625" y="527" text-anchor="middle">6.5</text>
+    <text x="1080" y="527" text-anchor="middle">10.0</text>
+  </g>
+  <g stroke="#94A3B8" stroke-width="2">
+    <path d="M300 498v14"/>
+    <path d="M521 498v14"/>
+    <path d="M625 498v14"/>
+    <path d="M1080 498v14"/>
+  </g>
+
+  <circle cx="1080" cy="300" r="8" fill="#00A3B5" opacity="0.65"/>
+  <circle cx="90" cy="300" r="6" fill="#C7D7EE"/>
+</svg>

@@ -12,10 +12,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { LogoMark } from "@/components/brand/logo";
+import { GoogleButton } from "@/components/auth/google-button";
+import { TurnstileWidget, turnstileSiteKey } from "@/components/auth/turnstile-widget";
 import { getLocalDataCounts } from "@/lib/data/local-store";
 import { loginSchema, signupSchema } from "@/lib/validation";
 
-export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
+export function AuthForm({
+  mode,
+  googleEnabled = false,
+  emailEnabled = false,
+  supportEmail = "",
+  initialError = null,
+}: {
+  mode: "signin" | "signup";
+  googleEnabled?: boolean;
+  emailEnabled?: boolean;
+  supportEmail?: string;
+  initialError?: "suspended" | null;
+}) {
   const t = useTranslations("Auth");
   const common = useTranslations("Common");
   const landing = useTranslations("Landing");
@@ -27,9 +41,15 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
+    initialError === "suspended" ? t("suspendedMessage", { email: supportEmail }) : null,
+  );
   const [pending, setPending] = useState(false);
   const [hasLocalData, setHasLocalData] = useState(false);
+  const [failCount, setFailCount] = useState(0);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+
+  const showCaptcha = Boolean(turnstileSiteKey()) && (isSignup || failCount >= 3);
 
   useEffect(() => {
     const local = getLocalDataCounts();
@@ -53,11 +73,12 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
         const response = await fetch("/api/auth/signup", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify(parsed.data),
+          body: JSON.stringify({ ...parsed.data, turnstileToken: turnstileToken ?? undefined }),
         });
         if (!response.ok) {
           if (response.status === 409) setError(t("emailTaken"));
           else if (response.status === 429) setError(t("rateLimited"));
+          else if (response.status === 400) setError(t("captchaRequired"));
           else setError(t("genericError"));
           return;
         }
@@ -72,10 +93,19 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
       const result = await signIn("credentials", {
         email,
         password,
+        turnstileToken: turnstileToken ?? undefined,
         redirect: false,
       });
       if (result?.error) {
-        setError(t("invalidCredentials"));
+        if (result.code === "suspended") {
+          setError(t("suspendedMessage", { email: supportEmail }));
+        } else if (result.code === "captcha") {
+          setFailCount((value) => Math.max(value, 3));
+          setError(t("captchaRequired"));
+        } else {
+          setFailCount((value) => value + 1);
+          setError(t("invalidCredentials"));
+        }
         return;
       }
       router.push("/dashboard");
@@ -161,6 +191,17 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
               </div>
             ) : null}
 
+            {googleEnabled ? (
+              <div className="mb-4 space-y-4">
+                <GoogleButton disabled={pending} />
+                <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                  <span className="h-px flex-1 bg-border/70" aria-hidden="true" />
+                  {t("orDivider")}
+                  <span className="h-px flex-1 bg-border/70" aria-hidden="true" />
+                </div>
+              </div>
+            ) : null}
+
             <form onSubmit={handleSubmit} className="space-y-4">
               {isSignup ? (
                 <div className="space-y-2">
@@ -219,9 +260,25 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
                 </div>
                 {isSignup ? (
                   <p className="text-[11px] text-muted-foreground">{t("passwordHint")}</p>
+                ) : emailEnabled ? (
+                  <div className="flex justify-end">
+                    <Link
+                      href="/forgot-password"
+                      className="text-[11px] font-medium text-primary underline-offset-4 hover:underline"
+                    >
+                      {t("forgotPassword")}
+                    </Link>
+                  </div>
                 ) : null}
               </div>
-              <Button type="submit" className="w-full" disabled={pending}>
+              {showCaptcha ? (
+                <TurnstileWidget onToken={setTurnstileToken} className="flex justify-center" />
+              ) : null}
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={pending || (showCaptcha && Boolean(turnstileSiteKey()) && !turnstileToken)}
+              >
                 {pending ? <Spinner /> : null}
                 {isSignup ? t("signUpButton") : t("signInButton")}
                 {!pending ? <ArrowLeft className="ltr:rotate-180" /> : null}

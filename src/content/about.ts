@@ -12,6 +12,8 @@ export interface AboutCopy {
   helps: { title: string; description: string }[];
   openSourceTitle: string;
   openSource: string;
+  contactTitle: string;
+  contactBody: string;
   share: string;
   creditsLabel: string;
 }
@@ -57,6 +59,8 @@ export const ABOUT_COPY: Record<AppLocale, AboutCopy> = {
     openSourceTitle: "مفتوحة المصدر",
     openSource:
       "شيفرة سُكريفاي منشورة ومتاحة بموجب رخصة Apache 2.0. يمكن لمن يريد أن يتعلم منها أو يساهم فيها أو يبني عليها، مع الحفاظ على اسم سُكريفاي وشعارها وسمعة فريق DevXor Team.",
+    contactTitle: "تواصل معنا",
+    contactBody: "للأسئلة العامة والشراكات، راسلنا على:",
     share:
       "إن كانت سُكريفاي مفيدة لك أو لأحد تحبّه، شاركها مع من قد يستفيد منها. قد تكون هذه أبسط طريقة لتساعد شخصاً لا تعرفه.",
     creditsLabel: "صنعها وطورها",
@@ -101,6 +105,8 @@ export const ABOUT_COPY: Record<AppLocale, AboutCopy> = {
     openSourceTitle: "Open source",
     openSource:
       "Sukrify's source code is available under the Apache 2.0 license. Anyone may learn from it, contribute, or build on it, while respecting the Sukrify name and logo and the reputation of the DevXor Team.",
+    contactTitle: "Get in touch",
+    contactBody: "For general questions and partnerships, email us at:",
     share:
       "If Sukrify helps you or someone you love, share it with anyone who might benefit. Sometimes that is the simplest way to help a person you will never meet.",
     creditsLabel: "Created and developed by",

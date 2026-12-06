@@ -4,6 +4,7 @@ import { getMessages, setRequestLocale } from "next-intl/server";
 import { Providers } from "@/components/providers";
 import { SiteHeader } from "@/components/layout/site-header";
 import { SiteFooter } from "@/components/layout/site-footer";
+import { EmailVerifyBanner } from "@/components/auth/email-verify-banner";
 import { isAppLocale, localeDirection, type AppLocale } from "@/lib/dates";
 import { routing } from "@/i18n/routing";
 import { getSiteUrl, siteName, structuredData } from "@/lib/seo";
@@ -108,6 +109,7 @@ export default async function LocaleLayout({
         <Providers locale={locale} messages={messages}>
           <div className="flex min-h-dvh flex-col">
             <SiteHeader />
+            <EmailVerifyBanner />
             <main className="flex-1">{children}</main>
             <SiteFooter />
           </div>

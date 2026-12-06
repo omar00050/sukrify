@@ -1,7 +1,8 @@
-import { ExternalLink, HeartHandshake, NotebookPen, ShieldCheck } from "lucide-react";
+import { ExternalLink, HeartHandshake, Mail, NotebookPen, ShieldCheck } from "lucide-react";
 import { Camera, Code2, Gauge, Images, LineChart, Share2 } from "lucide-react";
 import { LogoMark } from "@/components/brand/logo";
 import { ABOUT_COPY } from "@/content/about";
+import { SITE_CONFIG } from "@/config/site";
 import { AUTHOR_NAME, AUTHOR_URL, ORGANIZATION_NAME, ORGANIZATION_URL } from "@/lib/seo";
 import type { AppLocale } from "@/lib/dates";
 
@@ -114,6 +115,30 @@ export function AboutContent({ locale }: { locale: AppLocale }) {
             </div>
             <p className="mt-3 text-[13.5px] leading-7 text-muted-foreground">
               {copy.openSource}
+            </p>
+          </section>
+
+          <section
+            aria-labelledby="contact-title"
+            className="rounded-2xl border border-border/70 bg-card p-5 sm:p-6"
+          >
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary-soft text-primary">
+                <Mail className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <h2 id="contact-title" className="text-lg font-semibold tracking-tight">
+                {copy.contactTitle}
+              </h2>
+            </div>
+            <p className="mt-3 text-[13.5px] leading-7 text-muted-foreground">
+              {copy.contactBody}{" "}
+              <a
+                href={`mailto:${SITE_CONFIG.contactEmail}`}
+                dir="ltr"
+                className="font-medium text-primary underline-offset-4 hover:underline"
+              >
+                {SITE_CONFIG.contactEmail}
+              </a>
             </p>
           </section>
 

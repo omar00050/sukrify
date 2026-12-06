@@ -1,4 +1,6 @@
 import type { AppLocale } from "@/lib/dates";
+import { DIABETES_META } from "@/content/diabetes/meta";
+import type { DiabetesPageMeta, DiabetesSeoKey } from "@/content/diabetes/schema";
 
 export const SEO_PAGES = [
   "home",
@@ -7,6 +9,14 @@ export const SEO_PAGES = [
   "sitemap",
   "terms",
   "privacy",
+  "diabetes",
+  "diabetesWhatIs",
+  "diabetesTypes",
+  "diabetesSymptoms",
+  "diabetesLevels",
+  "diabetesHba1c",
+  "diabetesHighLow",
+  "diabetesMeasure",
   "login",
   "signup",
 ] as const;
@@ -32,6 +42,38 @@ export interface SeoDescriptor {
   keywords: string[];
   ogSubtitle: string;
 }
+
+function diabetesDescriptor(meta: DiabetesPageMeta): Record<AppLocale, SeoDescriptor> {
+  return {
+    ar: {
+      path: meta.path,
+      title: meta.title.ar,
+      description: meta.description.ar,
+      keywords: [],
+      ogSubtitle: meta.ogSubtitle.ar,
+    },
+    en: {
+      path: meta.path,
+      title: meta.title.en,
+      description: meta.description.en,
+      keywords: [],
+      ogSubtitle: meta.ogSubtitle.en,
+    },
+  };
+}
+
+// The diabetes guide descriptors are generated from the typed content registry,
+// so titles, descriptions, and paths stay in one place.
+const DIABETES_SEO_CONTENT: Record<DiabetesSeoKey, Record<AppLocale, SeoDescriptor>> = {
+  diabetes: diabetesDescriptor(DIABETES_META.hub),
+  diabetesWhatIs: diabetesDescriptor(DIABETES_META["what-is"]),
+  diabetesTypes: diabetesDescriptor(DIABETES_META.types),
+  diabetesSymptoms: diabetesDescriptor(DIABETES_META.symptoms),
+  diabetesLevels: diabetesDescriptor(DIABETES_META.levels),
+  diabetesHba1c: diabetesDescriptor(DIABETES_META.hba1c),
+  diabetesHighLow: diabetesDescriptor(DIABETES_META["high-low"]),
+  diabetesMeasure: diabetesDescriptor(DIABETES_META.measure),
+};
 
 export const SEO_CONTENT: Record<SeoPage, Record<AppLocale, SeoDescriptor>> = {
   home: {
@@ -214,6 +256,7 @@ export const SEO_CONTENT: Record<SeoPage, Record<AppLocale, SeoDescriptor>> = {
       ogSubtitle: "Start free, without ads.",
     },
   },
+  ...DIABETES_SEO_CONTENT,
 };
 
 export function seoFor(page: SeoPage, locale: AppLocale): SeoDescriptor {

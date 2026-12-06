@@ -17,6 +17,7 @@ import {
   getOpenRouterAuthState,
   recordOpenRouterAuthFailure,
 } from "@/lib/ocr/ai/openrouter";
+import { getEmailService, isEmailConfigured } from "@/lib/email/service";
 
 export const runtime = "nodejs";
 
@@ -246,9 +247,26 @@ export async function POST() {
       }),
     );
 
-    return new Response(JSON.stringify({ checkedAt: new Date().toISOString(), results }), {
-      headers: { "content-type": "application/json", "cache-control": "no-store" },
-    });
+    const smtp = await (async () => {
+      if (!isEmailConfigured()) {
+        return { configured: false, reachable: false, latencyMs: 0, errorMessage: null };
+      }
+      const started = Date.now();
+      const result = await getEmailService().verifyConnection();
+      return {
+        configured: true,
+        reachable: result.ok,
+        latencyMs: Date.now() - started,
+        errorMessage: result.ok ? null : result.error ?? "unknown",
+      };
+    })();
+
+    return new Response(
+      JSON.stringify({ checkedAt: new Date().toISOString(), results, smtp }),
+      {
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      },
+    );
   } catch (error) {
     return handleApiError(error);
   }
