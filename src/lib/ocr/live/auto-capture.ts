@@ -2,29 +2,42 @@ import type { Quad } from "@/lib/ocr/geometry";
 import type { LcdFrameQuality } from "@/lib/ocr/lcd-detector";
 
 // One shared, documented rule set for auto-capture. Capture only when the
-// scene is a plausible, stable LCD showing at least two agreeing, valid live
-// decodes. Duplicate protection needs either a clearly different value or the
-// meter to leave the frame and come back.
+// scene is a plausible, stable LCD showing a valid live value. Two agreeing
+// decodes are the default proof; a single very confident, sharp decode with
+// the digit model's agreement (fast path), or the reader's locked value
+// (three stable votes), are accepted after a shorter stability window.
+// Duplicate protection needs either a clearly different value or the meter
+// to leave the frame and come back.
 export const AUTO_CAPTURE = {
   cooldownMs: 1_500,
   minQuadArea: 0.02,
   minQuadWidth: 0.15,
   aspectRatioMin: 0.5,
   aspectRatioMax: 3.5,
-  stableMs: 300,
+  stableMs: 200,
+  fastPathStableMs: 150,
+  // The burst measures crop sharpness on a fresh frame; the last live
+  // measurement is reused for decisions only while this fresh.
+  qualityMaxAgeMs: 500,
   quadTolerance: 0.015,
   recentDecodeWindowMs: 2_000,
   minRecentDecodes: 2,
   minDecodeConfidence: 45,
+  fastPathMinConfidence: 80,
+  fastPathMinSharpness: 18,
   minSharpness: 12,
   glareMax: 0.1,
   coverageMin: 0.05,
 } as const;
 
+export type DecodeClassifier = "agree" | "disagree" | "skipped";
+
 export interface RecentDecode {
   at: number;
   value: string | null;
   confidence: number;
+  sharpness?: number;
+  classifier?: DecodeClassifier | null;
 }
 
 export interface AutoCaptureDecision {
@@ -59,6 +72,29 @@ export function agreeingValue(
   const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
   if (!best || best[1] < AUTO_CAPTURE.minRecentDecodes) return null;
   return { value: best[0], count: best[1] };
+}
+
+/**
+ * Fast path: a single decode is enough when it is very confident, was
+ * measured on a sharp warp, and the digit model agreed with its cells.
+ */
+export function fastPathValue(
+  decodes: RecentDecode[],
+  now: number,
+  sharpnessFloor: number,
+): { value: string } | null {
+  const sharpnessMin = Math.max(AUTO_CAPTURE.fastPathMinSharpness, sharpnessFloor * 0.9);
+  for (let index = decodes.length - 1; index >= 0; index -= 1) {
+    const decode = decodes[index]!;
+    if (!decode.value) continue;
+    if (now - decode.at > AUTO_CAPTURE.recentDecodeWindowMs) continue;
+    if (now - decode.at < -250) continue;
+    if (decode.confidence < AUTO_CAPTURE.fastPathMinConfidence) continue;
+    if (decode.classifier !== "agree") continue;
+    if ((decode.sharpness ?? 0) < sharpnessMin) continue;
+    return { value: decode.value };
+  }
+  return null;
 }
 
 export function quadStats(quad: Quad): {
@@ -100,6 +136,7 @@ export function decideAutoCapture(input: {
   quality: LcdFrameQuality | null;
   sharpnessFloor: number;
   decodes: RecentDecode[];
+  lockedValue: string | null;
   lastCapturedValue: string | null;
   lastCapturedAt: number;
   sceneLeftSinceCapture: boolean;
@@ -111,7 +148,6 @@ export function decideAutoCapture(input: {
   if (stats.aspect < AUTO_CAPTURE.aspectRatioMin || stats.aspect > AUTO_CAPTURE.aspectRatioMax) {
     return no("quad-shape");
   }
-  if (input.stableForMs < AUTO_CAPTURE.stableMs) return no("scene-unstable");
   const quality = input.quality;
   if (!quality) return no("no-quality");
   if (quality.glare > AUTO_CAPTURE.glareMax) return no("glare");
@@ -120,10 +156,14 @@ export function decideAutoCapture(input: {
   }
   if (quality.coverage < AUTO_CAPTURE.coverageMin) return no("coverage");
   const agreed = agreeingValue(input.decodes, input.now);
-  if (!agreed) return no("no-agreeing-decodes");
+  const fast = agreed ? null : fastPathValue(input.decodes, input.now, input.sharpnessFloor);
+  const value = agreed?.value ?? input.lockedValue ?? fast?.value ?? null;
+  if (!value) return no("no-agreeing-decodes");
+  const stableMs = agreed ? AUTO_CAPTURE.stableMs : AUTO_CAPTURE.fastPathStableMs;
+  if (input.stableForMs < stableMs) return no("scene-unstable");
   if (input.now - input.lastCapturedAt < AUTO_CAPTURE.cooldownMs) return no("cooldown");
-  if (!input.sceneLeftSinceCapture && input.lastCapturedValue === agreed.value) {
+  if (!input.sceneLeftSinceCapture && input.lastCapturedValue === value) {
     return no("duplicate-value");
   }
-  return { capture: true, value: agreed.value, reason: null };
+  return { capture: true, value, reason: null };
 }

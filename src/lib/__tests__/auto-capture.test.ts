@@ -3,6 +3,7 @@ import {
   AUTO_CAPTURE,
   agreeingValue,
   decideAutoCapture,
+  fastPathValue,
   normalizeCaptureValue,
   quadStats,
   quadsWithin,
@@ -31,9 +32,19 @@ const OK_QUALITY: LcdFrameQuality = {
   coverage: 0.14,
 };
 
-function decode(at: number, value: string | null, confidence = 80): RecentDecode {
-  return { at, value, confidence };
+function decode(
+  at: number,
+  value: string | null,
+  confidence = 80,
+  extra: Partial<RecentDecode> = {},
+): RecentDecode {
+  return { at, value, confidence, ...extra };
 }
+
+const FAST_DECODE = decode(9_800, "174", 92, {
+  sharpness: 90,
+  classifier: "agree",
+});
 
 function baseInput(overrides: Partial<Parameters<typeof decideAutoCapture>[0]> = {}) {
   return {
@@ -43,6 +54,7 @@ function baseInput(overrides: Partial<Parameters<typeof decideAutoCapture>[0]> =
     quality: OK_QUALITY,
     sharpnessFloor: 20,
     decodes: [decode(9_600, "174"), decode(9_800, "174")],
+    lockedValue: null as string | null,
     lastCapturedValue: null as string | null,
     lastCapturedAt: 0,
     sceneLeftSinceCapture: false,
@@ -71,9 +83,10 @@ describe("auto-capture decision", () => {
     expect(
       decideAutoCapture(baseInput({ quality: { ...OK_QUALITY, glare: 0.3 } })).reason,
     ).toBe("glare");
+    expect(decideAutoCapture(baseInput({ quality: null })).reason).toBe("no-quality");
   });
 
-  it("requires two agreeing valid decodes in the recent window", () => {
+  it("requires two agreeing valid decodes without fast-path proof", () => {
     expect(
       decideAutoCapture(baseInput({ decodes: [decode(9_800, "174")] })).reason,
     ).toBe("no-agreeing-decodes");
@@ -90,6 +103,50 @@ describe("auto-capture decision", () => {
       decideAutoCapture(baseInput({ decodes: [decode(1_000, "174"), decode(2_000, "174")] }))
         .reason,
     ).toBe("no-agreeing-decodes");
+  });
+
+  it("captures after one decode when it is confident, sharp and model-agreed", () => {
+    const fast = decideAutoCapture(
+      baseInput({
+        decodes: [FAST_DECODE],
+        stableForMs: AUTO_CAPTURE.fastPathStableMs + 10,
+      }),
+    );
+    expect(fast.capture).toBe(true);
+    expect(fast.value).toBe("174");
+  });
+
+  it("keeps the two-decode rule for weaker single decodes", () => {
+    const single = (overrides: Partial<RecentDecode>) =>
+      baseInput({
+        decodes: [decode(9_800, "174", 92, { sharpness: 90, classifier: "agree", ...overrides })],
+        stableForMs: AUTO_CAPTURE.fastPathStableMs + 10,
+      });
+    expect(decideAutoCapture(single({ classifier: "skipped" })).reason).toBe(
+      "no-agreeing-decodes",
+    );
+    expect(decideAutoCapture(single({ classifier: "disagree" })).reason).toBe(
+      "no-agreeing-decodes",
+    );
+    expect(decideAutoCapture(single({ confidence: 70 })).reason).toBe("no-agreeing-decodes");
+    expect(decideAutoCapture(single({ sharpness: 8 })).reason).toBe("no-agreeing-decodes");
+    expect(
+      decideAutoCapture(
+        baseInput({ decodes: [FAST_DECODE], stableForMs: AUTO_CAPTURE.fastPathStableMs - 40 }),
+      ).reason,
+    ).toBe("scene-unstable");
+  });
+
+  it("captures immediately from the reader's locked value", () => {
+    const locked = decideAutoCapture(
+      baseInput({
+        decodes: [],
+        lockedValue: "174",
+        stableForMs: AUTO_CAPTURE.fastPathStableMs + 10,
+      }),
+    );
+    expect(locked.capture).toBe(true);
+    expect(locked.value).toBe("174");
   });
 
   it("never uses an invalid or missing value", () => {
@@ -124,6 +181,22 @@ describe("auto-capture decision", () => {
         }),
       ).capture,
     ).toBe(true);
+    // The fast path must not bypass duplicate protection either.
+    expect(
+      decideAutoCapture(
+        baseInput({
+          decodes: [FAST_DECODE],
+          stableForMs: AUTO_CAPTURE.fastPathStableMs + 10,
+          lastCapturedValue: "174",
+          lastCapturedAt: 1_000,
+        }),
+      ).reason,
+    ).toBe("duplicate-value");
+    expect(
+      decideAutoCapture(
+        baseInput({ lockedValue: "174", decodes: [], lastCapturedValue: "174", lastCapturedAt: 1_000 }),
+      ).reason,
+    ).toBe("duplicate-value");
   });
 
   it("honours the cooldown between captures", () => {
@@ -136,6 +209,17 @@ describe("auto-capture decision", () => {
   it("agrees only with matching normalized values", () => {
     expect(agreeingValue([decode(9_000, "HI"), decode(9_100, "HI")], 10_000)?.value).toBe("HI");
     expect(agreeingValue([decode(9_000, "174"), decode(9_100, "174")], 10_000)?.count).toBe(2);
+  });
+
+  it("exposes the fast-path proof only for confident, sharp, agreed decodes", () => {
+    expect(fastPathValue([FAST_DECODE], 10_000, 20)?.value).toBe("174");
+    expect(fastPathValue([decode(9_800, "174", 92, { sharpness: 90 })], 10_000, 20)).toBeNull();
+    expect(
+      fastPathValue([decode(9_800, "174", 60, { sharpness: 90, classifier: "agree" })], 10_000, 20),
+    ).toBeNull();
+    expect(
+      fastPathValue([decode(9_800, "174", 92, { sharpness: 2, classifier: "agree" })], 10_000, 20),
+    ).toBeNull();
   });
 
   it("measures quad geometry and tolerance", () => {

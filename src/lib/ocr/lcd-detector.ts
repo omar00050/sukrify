@@ -117,7 +117,12 @@ export class LcdWorkerClient {
 
   detectBitmap(
     bitmap: ImageBitmap,
-    options: { decode: boolean; detectWidth?: number; warpWidth?: number },
+    options: {
+      decode: boolean;
+      detectWidth?: number;
+      warpWidth?: number;
+      preferTrack?: boolean;
+    },
   ): Promise<LcdTrackResult> {
     return this.request<LcdTrackResult>(
       {
@@ -126,6 +131,7 @@ export class LcdWorkerClient {
         decode: options.decode,
         detectWidth: options.detectWidth,
         warpWidth: options.warpWidth,
+        preferTrack: options.preferTrack,
       },
       [bitmap],
     );

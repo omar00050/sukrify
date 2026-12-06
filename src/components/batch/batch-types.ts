@@ -7,7 +7,10 @@ import type {
 } from "@/types/domain";
 import type { OcrDebug, OcrWarning, ReadingExtraction } from "@/lib/ocr";
 import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
-import { fromDisplayGlucose, normalizeReadingValue } from "@/lib/glucose";
+import { buildAiMeasuredAt, type AiResponse } from "@/lib/ocr/ai-client";
+import { evaluateAiDateCheck } from "@/lib/ocr/ai-date-check";
+import { toDateTimeLocalValue } from "@/lib/dates";
+import { fromDisplayGlucose, normalizeReadingValue, toDisplayGlucose } from "@/lib/glucose";
 import { parseZonedDateTimeLocal } from "@/lib/timezone";
 
 export interface DraftDose {
@@ -137,5 +140,125 @@ export function draftToReadingInput(
       insulinTypeId: dose.insulinTypeId,
       units: Number(dose.units.replace(",", ".")),
     })),
+  };
+}
+
+/**
+ * Applies an AI reading to a draft so the row reflects the settled result:
+ * filled fields clear their "missing" warnings, and the failure state is
+ * dropped once the row holds any value. A failed AI pass never erases what
+ * the device or server already read.
+ */
+export function applyAiResponseToDraft(
+  draft: BatchDraft,
+  response: AiResponse,
+  { unit, timeZone, otherDates }: { unit: GlucoseUnit; timeZone: string; otherDates: Date[] },
+): BatchDraft {
+  if (!response.reading) {
+    const aiStatus =
+      response.paidStatus === "limit"
+        ? "unavailable"
+        : response.paidAvailable
+          ? "offer"
+          : "idle";
+    return { ...draft, aiStatus };
+  }
+  const reading = response.reading;
+  const aiHasValue = Boolean(reading.special) || reading.value != null;
+  const deviceHasValue = Boolean(draft.special) || draft.value !== "";
+  const deviceValueConfident =
+    deviceHasValue &&
+    draft.confidence != null &&
+    draft.confidence >= 55 &&
+    !draft.warnings.includes("value_missing") &&
+    !draft.warnings.includes("low_confidence");
+  const aiMg = reading.special ? null : reading.value;
+  const deviceMg = draft.special ? null : draftMgValue(draft, unit);
+  const valuesAgree =
+    aiHasValue &&
+    (reading.special
+      ? reading.special === draft.special
+      : aiMg != null && deviceMg != null && aiMg === deviceMg);
+  let applyAiValue = aiHasValue;
+  let aiCheck = response.agreement === "check";
+  if (!draft.editedValue && deviceValueConfident && aiHasValue) {
+    if (valuesAgree) {
+      applyAiValue = false;
+    } else if (response.agreement === "high") {
+      applyAiValue = true;
+      aiCheck = true;
+    } else {
+      applyAiValue = false;
+      aiCheck = true;
+    }
+  }
+  const valueApplied = applyAiValue && !draft.editedValue;
+  const patch: Partial<BatchDraft> = {
+    aiStatus: "idle",
+    aiAssisted: true,
+    expanded: true,
+    aiCheck: aiCheck && !draft.editedValue,
+    dateCheck: false,
+  };
+  const warnings = new Set<OcrWarning>(draft.warnings);
+  if (valueApplied) {
+    warnings.delete("low_confidence");
+    if (reading.lowConfidence) warnings.add("low_confidence");
+    if (reading.special) {
+      patch.value = "";
+      patch.special = reading.special;
+      patch.confidence = Math.round(reading.confidence * 100);
+    } else if (reading.value != null) {
+      patch.value = String(toDisplayGlucose(reading.value, unit));
+      patch.special = null;
+      patch.confidence = Math.round(reading.confidence * 100);
+    }
+  }
+  if (valueApplied || deviceHasValue) warnings.delete("value_missing");
+  let dateApplied = false;
+  let timeApplied = false;
+  let meridiemRequired = draft.meridiemRequired;
+  let meridiem = draft.meridiem;
+  if (!draft.editedDate) {
+    const timeMatch = draft.measuredAt.match(/T(\d{1,2}):(\d{2})/);
+    const fallbackTime = timeMatch
+      ? { hour: Number(timeMatch[1]), minute: Number(timeMatch[2]) }
+      : null;
+    const measured = buildAiMeasuredAt(reading, timeZone, fallbackTime);
+    if (measured) {
+      const localValue = toDateTimeLocalValue(measured.measuredAt, timeZone);
+      patch.measuredAt = localValue;
+      patch.dateAssumedYear = measured.assumedYear;
+      dateApplied = Boolean(reading.date);
+      timeApplied = Boolean(reading.time) || Boolean(fallbackTime);
+      const hour = Number(localValue.slice(11, 13));
+      const ambiguous = !reading.ampm && hour >= 1 && hour <= 12;
+      if (timeApplied && ambiguous) {
+        meridiemRequired = true;
+        meridiem = null;
+      } else if (reading.ampm) {
+        meridiemRequired = false;
+        meridiem = reading.ampm;
+      }
+      patch.meridiemRequired = meridiemRequired;
+      patch.meridiem = meridiem;
+      patch.dateCheck = evaluateAiDateCheck({
+        measuredAt: new Date(measured.measuredAt),
+        otherDates,
+      }).check;
+    }
+  }
+  if (dateApplied) warnings.delete("date_missing");
+  if (timeApplied) warnings.delete("time_missing");
+  if (meridiemRequired) warnings.add("time_without_meridiem");
+  else if (timeApplied) warnings.delete("time_without_meridiem");
+  patch.warnings = [...warnings];
+  const nextValue = patch.value !== undefined ? patch.value : draft.value;
+  const nextSpecial = patch.special !== undefined ? patch.special : draft.special;
+  const nextMeasuredAt = patch.measuredAt !== undefined ? patch.measuredAt : draft.measuredAt;
+  return {
+    ...draft,
+    ...patch,
+    ocrStatus: nextValue || nextSpecial || nextMeasuredAt ? "ready" : draft.ocrStatus,
   };
 }

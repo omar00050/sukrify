@@ -131,9 +131,17 @@ export function BatchDraftRow({
   const dateMissing = draft.warnings.includes("date_missing");
   const timeMissing = draft.warnings.includes("time_missing");
   const noMeridiem = draft.warnings.includes("time_without_meridiem");
+  // Messages follow the row's current state: once a later step (server or AI)
+  // filled any field, the row is no longer an unreadable row.
+  const hasContent = Boolean(draft.value || draft.special || draft.measuredAt);
+  const readFailed = draft.ocrStatus === "error" && !hasContent;
+  const valueUncertain =
+    draft.source !== "manual" &&
+    !isProcessing &&
+    (draft.warnings.includes("value_missing") || draft.warnings.includes("low_confidence"));
   const needsDateTimeReview =
     draft.source !== "manual" && (!draft.measuredAt || (draft.meridiemRequired && !draft.meridiem));
-  const shouldShowIssue = showIssue || draft.ocrStatus === "error";
+  const shouldShowIssue = showIssue || readFailed;
   const engineLabel = isAdmin ? tOcr("trainedModel") : tOcr("autoRead");
 
   function chooseMeridiem(choice: "AM" | "PM") {
@@ -276,7 +284,7 @@ export function BatchDraftRow({
                   {t("aiUnavailableShort")}
                 </span>
               ) : null}
-              {draft.ocrStatus === "error" ? (
+              {readFailed ? (
                 <Badge variant="veryHigh" className="px-1.5 py-0.5 text-[9px]">
                   {t("needsReview")}
                 </Badge>
@@ -313,6 +321,9 @@ export function BatchDraftRow({
           {draft.dateCheck && !isProcessing ? (
             <p className="mt-2 text-[10px] leading-4 text-status-high">{t("aiCheckDateHint")}</p>
           ) : null}
+          {draft.aiAssisted && !isProcessing ? (
+            <p className="mt-2 text-[10px] leading-4 text-muted-foreground">{t("aiReadNote")}</p>
+          ) : null}
           {offline &&
           !isProcessing &&
           (draft.aiCheck || draft.dateCheck || draft.warnings.length > 0) ? (
@@ -340,7 +351,7 @@ export function BatchDraftRow({
             </div>
           ) : (
             <>
-              {draft.ocrStatus === "error" ? (
+              {readFailed ? (
                 <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-destructive/25 bg-destructive/[0.05] px-2.5 py-2">
                   <p className="text-[10px] leading-4 text-destructive">{t("ocrFailed")}</p>
                   <Button
@@ -372,7 +383,15 @@ export function BatchDraftRow({
                       placeholder={draft.special ?? ""}
                       disabled={Boolean(draft.special)}
                       onChange={(event) =>
-                        onUpdate({ value: event.target.value, editedValue: true, aiCheck: false })
+                        onUpdate({
+                          value: event.target.value,
+                          editedValue: true,
+                          aiCheck: false,
+                          warnings: draft.warnings.filter(
+                            (warning) =>
+                              warning !== "value_missing" && warning !== "low_confidence",
+                          ),
+                        })
                       }
                       dir="ltr"
                       className={cn(
@@ -385,6 +404,9 @@ export function BatchDraftRow({
                       {unit}
                     </span>
                   </div>
+                  {valueUncertain ? (
+                    <p className="text-[9px] leading-4 text-status-high">{t("aiCheckValue")}</p>
+                  ) : null}
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor={`draft-date-${draft.id}`} className="text-[10px] text-muted-foreground">
@@ -402,7 +424,10 @@ export function BatchDraftRow({
                         meridiemRequired: false,
                         meridiem: null,
                         warnings: draft.warnings.filter(
-                          (warning) => warning !== "time_without_meridiem",
+                          (warning) =>
+                            warning !== "time_without_meridiem" &&
+                            warning !== "date_missing" &&
+                            warning !== "time_missing",
                         ),
                       })
                     }
@@ -475,6 +500,10 @@ export function BatchDraftRow({
                         value: "",
                         editedValue: true,
                         aiCheck: false,
+                        warnings: draft.warnings.filter(
+                          (warning) =>
+                            warning !== "value_missing" && warning !== "low_confidence",
+                        ),
                       })
                     }
                     aria-pressed={draft.special === option}

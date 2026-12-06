@@ -3,10 +3,14 @@
 importScripts("/opencv/opencv.js");
 
 const DETECT_EVERY = 8;
+const DETECT_EVERY_STABLE = 30;
 const MAX_CANDIDATES = 8;
 const WARP_MARGIN = 0.08;
 const DETECT_WIDTH = 480;
 const WARP_WIDTH = 720;
+// Burst crop sharpness is normalised to this width so the live quality gate's
+// thresholds (measured on the live warp) apply to the same pixel scale.
+const WARP_QUALITY_WIDTH = 720;
 const MAX_WARP_WIDTH = 1000;
 
 let cvPromise = null;
@@ -536,6 +540,25 @@ function warpQuality(warped) {
   };
 }
 
+function warpQualityNormalized(cv, gray, width, height, targetWidth) {
+  if (width <= targetWidth) {
+    const data = new Uint8Array(gray.data.length);
+    data.set(gray.data);
+    return warpQuality({ data, width, height });
+  }
+  const resizedWidth = targetWidth;
+  const resizedHeight = Math.max(1, Math.round((height * targetWidth) / width));
+  const resized = new cv.Mat();
+  try {
+    cv.resize(gray, resized, new cv.Size(resizedWidth, resizedHeight), 0, 0, cv.INTER_AREA);
+    const data = new Uint8Array(resized.data.length);
+    data.set(resized.data);
+    return warpQuality({ data, width: resizedWidth, height: resizedHeight });
+  } finally {
+    resized.delete();
+  }
+}
+
 async function handleDetect(message) {
   const cv = await ready();
   const started = performance.now();
@@ -635,7 +658,9 @@ async function handleFrame(message) {
     timing.draw = performance.now() - drawStarted;
     const width = detectFrame.width;
     const height = detectFrame.height;
-    const fullDetectFrame = frameIndex % DETECT_EVERY === 0;
+    const preferTrack = Boolean(message.preferTrack) && Boolean(previousCorners);
+    const detectEvery = preferTrack ? DETECT_EVERY_STABLE : DETECT_EVERY;
+    const fullDetectFrame = frameIndex % detectEvery === 0;
 
     if (previousCorners && !fullDetectFrame) {
       const trackStarted = performance.now();
@@ -751,9 +776,7 @@ async function warpRgbaToBlob(cv, rgba, width, height, corners, targetWidth) {
     // Burst quality is measured here so the page never runs a Laplacian on the
     // main thread per captured frame.
     cv.cvtColor(warped, gray, cv.COLOR_RGBA2GRAY);
-    const grayData = new Uint8Array(gray.data.length);
-    grayData.set(gray.data);
-    const quality = warpQuality({ data: grayData, width: outWidth, height: outHeight });
+    const quality = warpQualityNormalized(cv, gray, outWidth, outHeight, WARP_QUALITY_WIDTH);
     const outputCanvas = new OffscreenCanvas(outWidth, outHeight);
     const outputContext = outputCanvas.getContext("2d");
     const output = new ImageData(new Uint8ClampedArray(warped.data), outWidth, outHeight);
@@ -806,7 +829,7 @@ async function handleWarp(message) {
       ocrBlob: ocr.blob,
       width: expanded.width,
       height: expanded.height,
-      quality: expanded.quality,
+      quality: ocr.quality,
     };
   } finally {
     rgba.delete();

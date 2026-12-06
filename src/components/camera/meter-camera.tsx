@@ -18,7 +18,11 @@ import { toast } from "sonner";
 import { DEFAULT_CAMERA_CROP, canvasToBlob, clampRect, type NormalizedRect } from "@/lib/ocr/canvas";
 import { computeObjectFitRect, expandQuad, quadBounds, type Quad } from "@/lib/ocr/geometry";
 import { LcdWorkerClient, type LcdFrameQuality } from "@/lib/ocr/lcd-detector";
-import { decodeSevenSegmentFrame, disposeSevenSegmentWorker } from "@/lib/ocr/seven-segment-reader";
+import {
+  decodeSevenSegmentFrame,
+  disposeSevenSegmentWorker,
+  warmupSevenSegment,
+} from "@/lib/ocr/seven-segment-reader";
 import { requestServerDecode } from "@/lib/ocr/server-decode";
 import { classifyDigitCells } from "@/lib/ocr/digit-model/browser";
 import type { DigitModelStatus } from "@/lib/ocr/digit-model/shared";
@@ -38,6 +42,7 @@ import {
 import {
   DECODE_MIN_INTERVAL_MS,
   LIVE_TICK_MS,
+  STABLE_DECODE_MAX_INTERVAL_MS,
   TOP_ROW_MIN_INTERVAL_MS,
   nextDecodeInterval,
 } from "@/lib/ocr/live/pacing";
@@ -227,6 +232,7 @@ export function MeterCamera({
   const lastReadingSignatureRef = useRef<string | null>(null);
   const lastQualityBucketRef = useRef(-1);
   const lastFrameQualityRef = useRef<LcdFrameQuality | null>(null);
+  const lastQualityAtRef = useRef(0);
   const lastGateRef = useRef<QualityGateResult | null>(null);
   const lostTrackingAtRef = useRef<number | null>(null);
   const lostSinceCaptureRef = useRef(false);
@@ -420,6 +426,13 @@ export function MeterCamera({
     resolutionStageRef.current = 0;
     resetLiveReader();
     stopStream();
+    // Start the detector and decoder workers as soon as the camera screen
+    // opens so their first-message init overlaps with the stream startup.
+    if (!detectorRef.current) {
+      detectorRef.current = new LcdWorkerClient();
+      void detectorRef.current.warmup();
+    }
+    void warmupSevenSegment();
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -754,7 +767,13 @@ export function MeterCamera({
   }
 
   async function runBurst(quad: Quad, sessionId: number) {
-    const threshold = Math.max(10, Math.round(lastGateRef.current?.thresholds.sharpness ?? 10));
+    const gateFloor = lastGateRef.current?.thresholds.sharpness ?? 10;
+    // Burst crops are perspective-warped from a fresh raw frame with the
+    // previous frame's quad, so they measure lower than the live warp the
+    // gate learned its threshold on (same scene: ~140 vs ~186). The margin
+    // lets a readable crop go out on the first burst frame instead of waiting
+    // out the blurry window; genuinely blurred frames stay far below it.
+    const threshold = Math.max(10, Math.round(gateFloor * 0.7));
     const selector = new BurstSelector({
       maxFrames: BURST_MAX_FRAMES,
       windowMs: BURST_WINDOW_MS,
@@ -832,30 +851,27 @@ export function MeterCamera({
     if (manualOverrideRef.current || status !== "ready") return;
     const quad = detectedQuadRef.current;
     // The reader only locks a value after three stable votes; reuse that
-    // agreement so auto-capture does not need two extra decode cycles.
+    // agreement immediately instead of waiting for extra decode cycles.
     const snapshot = readerRef.current.snapshot();
+    let lockedValue: string | null = null;
     if (snapshot.value.locked) {
       const parsed = parseMeterValue(snapshot.value.raw);
-      const lockedValue = normalizeCaptureValue(parsed.value, parsed.special);
-      if (lockedValue) {
-        const entries = recentDecodesRef.current;
-        if (!entries.some((entry) => entry.value === lockedValue && performance.now() - entry.at < 2_000)) {
-          entries.push({
-            at: performance.now(),
-            value: lockedValue,
-            confidence: Math.max(snapshot.value.confidence, AUTO_CAPTURE.minDecodeConfidence),
-          });
-          if (entries.length > 8) entries.shift();
-        }
-      }
+      lockedValue = normalizeCaptureValue(parsed.value, parsed.special);
     }
+    const now = performance.now();
+    const qualityAge = now - lastQualityAtRef.current;
+    const quality =
+      lastQualityAtRef.current > 0 && qualityAge <= AUTO_CAPTURE.qualityMaxAgeMs
+        ? lastFrameQualityRef.current
+        : null;
     const decision = decideAutoCapture({
-      now: performance.now(),
+      now,
       quad,
-      stableForMs: stableSinceRef.current ? performance.now() - stableSinceRef.current : 0,
-      quality: lastFrameQualityRef.current,
+      stableForMs: stableSinceRef.current ? now - stableSinceRef.current : 0,
+      quality,
       sharpnessFloor: lastGateRef.current?.thresholds.sharpness ?? 0,
       decodes: recentDecodesRef.current,
+      lockedValue,
       lastCapturedValue: lastCapturedValueRef.current,
       lastCapturedAt: lastAutoAtRef.current,
       sceneLeftSinceCapture: lostSinceCaptureRef.current,
@@ -1027,30 +1043,59 @@ export function MeterCamera({
           gray.height,
           { dateFormat, topRowOnly: kind === "top-row" },
         );
+        let decodeEntry: RecentDecode | null = null;
         if (kind === "full") {
           // Auto-capture works from validated values only, never raw digit
           // boxes, so random LCD-like objects cannot trigger a shot.
           const value = normalizeCaptureValue(result.value, result.special);
           if (value) {
-            recentDecodesRef.current.push({
+            decodeEntry = {
               at: performance.now(),
               value,
               confidence: result.valueConfidence,
-            });
+              sharpness,
+              classifier: null,
+            };
+            recentDecodesRef.current.push(decodeEntry);
             if (recentDecodesRef.current.length > 8) recentDecodesRef.current.shift();
           }
         }
-        // The classifier is an optional voter; running ONNX on fused frames
-        // keeps the main thread free during the per-frame live decoding.
-        const verdict =
-          kind === "full" && fused ? await classifyDigitCells(result.valueCells) : null;
-        if (verdict && verdict.status !== lastClassifierStatus) {
-          lastClassifierStatus = verdict.status;
+        const noteClassifier = (
+          status: DigitModelStatus,
+          confidence: number,
+        ) => {
+          if (status === lastClassifierStatus) return;
+          lastClassifierStatus = status;
           recordOcrDiagnostic({
             stage: "seven-segment",
-            message: `digit model ${verdict.status}`,
-            meta: { confidence: Math.round(verdict.confidence * 100) },
+            message: `digit model ${status}`,
+            meta: { confidence: Math.round(confidence * 100) },
           });
+        };
+        let classifierStatus: DigitModelStatus | undefined;
+        if (kind === "full" && fused) {
+          // The classifier is an optional voter; running ONNX on fused frames
+          // keeps the main thread free during the per-frame live decoding.
+          const verdict = await classifyDigitCells(result.valueCells);
+          if (verdict) {
+            classifierStatus = verdict.status;
+            if (decodeEntry) decodeEntry.classifier = verdict.status;
+            noteClassifier(verdict.status, verdict.confidence);
+          }
+        } else if (
+          kind === "full" &&
+          result.valueConfidence >= AUTO_CAPTURE.fastPathMinConfidence
+        ) {
+          // A very confident decode is the only fast-path proof, so ask the
+          // digit model to corroborate it. The answer never blocks decoding:
+          // it lands on the recent-decode entry for a later decision tick.
+          void classifyDigitCells(result.valueCells)
+            .then((verdict) => {
+              if (!verdict || cancelled) return;
+              if (decodeEntry) decodeEntry.classifier = verdict.status;
+              noteClassifier(verdict.status, verdict.confidence);
+            })
+            .catch(() => undefined);
         }
         if (cancelled || manualOverrideRef.current) return;
         const latency = performance.now() - started;
@@ -1091,7 +1136,7 @@ export function MeterCamera({
           now: performance.now(),
           kind,
           fused,
-          classifier: verdict?.status,
+          classifier: classifierStatus,
         });
         const snapshot = reader.snapshot();
         publish(snapshot);
@@ -1190,10 +1235,20 @@ export function MeterCamera({
       }
       stats.capture += performance.now() - captureStarted;
       const now = performance.now();
+      const trackedStable =
+        Boolean(detectedQuadRef.current) && stableSinceRef.current !== 0;
+      const readerPhase = reader.snapshot();
+      // Stable tracking is prioritised for value decoding over the pacing
+      // learned during scene changes; the burst of decodes is still bounded
+      // by the worker's single in-flight decode.
+      const decodeInterval =
+        trackedStable && !readerPhase.value.locked
+          ? Math.min(decodeIntervalRef.current, STABLE_DECODE_MAX_INTERVAL_MS)
+          : decodeIntervalRef.current;
       const wantDecode =
         !decoding &&
-        now - lastDecode >= decodeIntervalRef.current &&
-        reader.snapshot().phase !== "done";
+        now - lastDecode >= decodeInterval &&
+        readerPhase.phase !== "done";
       if (!detectorRef.current) {
         detectorRef.current = new LcdWorkerClient();
         setDetectorLoading(true);
@@ -1204,6 +1259,7 @@ export function MeterCamera({
           decode: wantDecode,
           detectWidth: LIVE_DETECT_WIDTH,
           warpWidth: LIVE_WARP_WIDTH,
+          preferTrack: trackedStable,
         });
         stats.roundtrip += performance.now() - roundtripStarted;
         stats.frames += 1;
@@ -1214,7 +1270,13 @@ export function MeterCamera({
           stats.warp += result.timing.warp;
         }
         if (cancelled) return;
-        lastFrameQualityRef.current = result.quality;
+        // Warp quality is only measured on decode frames; keep the last real
+        // measurement (with its timestamp) instead of overwriting it with
+        // zeroes on every tracking frame.
+        if (result.warped) {
+          lastFrameQualityRef.current = result.quality;
+          lastQualityAtRef.current = performance.now();
+        }
         setDetectorLoading(false);
         const roundedFps = Math.round(result.fps);
         if (roundedFps !== lastFps) {

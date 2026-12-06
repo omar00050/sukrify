@@ -1,5 +1,5 @@
 Contact: mailto:omar@farghaly.dev
-Expires: 2027-12-04T00:00:00.000Z
+Expires: 2027-12-05T00:00:00.000Z
 Preferred-Languages: en, ar
 Canonical: https://sukrify.com/.well-known/security.txt
 Policy: https://sukrify.com/SECURITY.md

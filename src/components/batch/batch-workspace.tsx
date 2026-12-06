@@ -36,6 +36,7 @@ import { evaluateAiDateCheck } from "@/lib/ocr/ai-date-check";
 import type { AiTraceEntry } from "@/lib/ocr/ai/types";
 import { parseZonedDateTimeLocal } from "@/lib/timezone";
 import {
+  applyAiResponseToDraft,
   draftCandidate,
   draftMgValue,
   draftToReadingInput,
@@ -256,9 +257,16 @@ export function BatchWorkspace({
           if (row.ocrBlob) ocrBlobsRef.current.set(row.draft.id, row.ocrBlob);
           if (row.fullBlob) fullBlobsRef.current.set(row.draft.id, row.fullBlob);
           const missingImage = !row.blob && row.draft.source !== "manual";
+          // Rows whose later steps already succeeded (server/AI filled fields)
+          // must come back as readable rows, not as their old failure state.
+          const hasContent = Boolean(
+            row.draft.value || row.draft.special || row.draft.measuredAt,
+          );
           const ocrStatus: BatchDraft["ocrStatus"] = missingImage
             ? "error"
-            : row.draft.source === "manual" || row.draft.ocrStatus === "ready"
+            : row.draft.source === "manual" ||
+                row.draft.ocrStatus === "ready" ||
+                (row.draft.ocrStatus === "error" && hasContent)
               ? "ready"
               : "queued";
           restored.push({
@@ -342,117 +350,19 @@ export function BatchWorkspace({
   }, []);
 
   function applyAiResponse(id: string, response: AiResponse) {
-    setDrafts((current) =>
-      current.map((draft) => {
-        if (draft.id !== id) return draft;
-        if (!response.reading) {
-          const aiStatus =
-            response.paidStatus === "limit"
-              ? "unavailable"
-              : response.paidAvailable
-                ? "offer"
-                : "idle";
-          return { ...draft, aiStatus };
-        }
-        const reading = response.reading;
-        const aiHasValue = Boolean(reading.special) || reading.value != null;
-        const deviceHasValue = Boolean(draft.special) || draft.value !== "";
-        const deviceValueConfident =
-          deviceHasValue &&
-          draft.confidence != null &&
-          draft.confidence >= 55 &&
-          !draft.warnings.includes("value_missing") &&
-          !draft.warnings.includes("low_confidence");
-        const aiMg = reading.special ? null : reading.value;
-        const deviceMg = draft.special ? null : draftMgValue(draft, unit);
-        const valuesAgree =
-          aiHasValue &&
-          (reading.special
-            ? reading.special === draft.special
-            : aiMg != null && deviceMg != null && aiMg === deviceMg);
-        let applyAiValue = aiHasValue;
-        let aiCheck = response.agreement === "check";
-        if (!draft.editedValue && deviceValueConfident && aiHasValue) {
-          if (valuesAgree) {
-            applyAiValue = false;
-          } else if (response.agreement === "high") {
-            applyAiValue = true;
-            aiCheck = true;
-          } else {
-            applyAiValue = false;
-            aiCheck = true;
-          }
-        }
-        const valueApplied = applyAiValue && !draft.editedValue;
-        const patch: Partial<BatchDraft> = {
-          aiStatus: "idle",
-          aiAssisted: true,
-          expanded: true,
-          aiCheck: aiCheck && !draft.editedValue,
-          dateCheck: false,
-        };
-        const warnings = new Set<OcrWarning>(draft.warnings);
-        if (valueApplied) {
-          warnings.delete("low_confidence");
-          if (reading.lowConfidence) warnings.add("low_confidence");
-          if (reading.special) {
-            patch.value = "";
-            patch.special = reading.special;
-            patch.confidence = Math.round(reading.confidence * 100);
-          } else if (reading.value != null) {
-            patch.value = String(toDisplayGlucose(reading.value, unit));
-            patch.special = null;
-            patch.confidence = Math.round(reading.confidence * 100);
-          }
-        }
-        if (valueApplied || deviceHasValue) warnings.delete("value_missing");
-        let dateApplied = false;
-        let timeApplied = false;
-        let meridiemRequired = draft.meridiemRequired;
-        let meridiem = draft.meridiem;
-        if (!draft.editedDate) {
-          const timeMatch = draft.measuredAt.match(/T(\d{1,2}):(\d{2})/);
-          const fallbackTime = timeMatch
-            ? { hour: Number(timeMatch[1]), minute: Number(timeMatch[2]) }
-            : null;
-          const measured = buildAiMeasuredAt(reading, timeZone, fallbackTime);
-          if (measured) {
-            const localValue = toDateTimeLocalValue(measured.measuredAt, timeZone);
-            patch.measuredAt = localValue;
-            patch.dateAssumedYear = measured.assumedYear;
-            dateApplied = Boolean(reading.date);
-            timeApplied = Boolean(reading.time) || Boolean(fallbackTime);
-            const hour = Number(localValue.slice(11, 13));
-            const ambiguous = !reading.ampm && hour >= 1 && hour <= 12;
-            if (timeApplied && ambiguous) {
-              meridiemRequired = true;
-              meridiem = null;
-            } else if (reading.ampm) {
-              meridiemRequired = false;
-              meridiem = reading.ampm;
-            }
-            patch.meridiemRequired = meridiemRequired;
-            patch.meridiem = meridiem;
-            const otherDates = current
-              .filter((other) => other.id !== id && other.ocrStatus === "ready")
-              .map((other) => parseZonedDateTimeLocal(other.measuredAt, timeZone))
-              .filter(
-                (date): date is Date => date instanceof Date && !Number.isNaN(date.getTime()),
-              );
-            patch.dateCheck = evaluateAiDateCheck({
-              measuredAt: new Date(measured.measuredAt),
-              otherDates,
-            }).check;
-          }
-        }
-        if (dateApplied) warnings.delete("date_missing");
-        if (timeApplied) warnings.delete("time_missing");
-        if (meridiemRequired) warnings.add("time_without_meridiem");
-        else if (timeApplied) warnings.delete("time_without_meridiem");
-        patch.warnings = [...warnings];
-        return { ...draft, ...patch };
-      }),
-    );
+    setDrafts((current) => {
+      const otherDates = current
+        .filter((other) => other.id !== id && other.ocrStatus === "ready")
+        .map((other) => parseZonedDateTimeLocal(other.measuredAt, timeZone))
+        .filter(
+          (date): date is Date => date instanceof Date && !Number.isNaN(date.getTime()),
+        );
+      return current.map((draft) =>
+        draft.id === id
+          ? applyAiResponseToDraft(draft, response, { unit, timeZone, otherDates })
+          : draft,
+      );
+    });
   }
 
   async function pumpFreeAi() {

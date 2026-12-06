@@ -563,6 +563,7 @@
     "aiReading": "Reading with AI…",
     "aiTry": "Try AI",
     "aiAssisted": "AI assisted",
+    "aiReadNote": "Read by AI — please check.",
     "aiCheckValue": "Check value",
     "aiCheckValueHint": "AI sources disagreed. Check this value carefully.",
     "aiCheckDate": "Check date",
