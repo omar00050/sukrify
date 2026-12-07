@@ -17,6 +17,9 @@ const env = {
   AUTH_TRUST_HOST: "true",
   AUTH_URL: ORIGIN,
   NEXT_PUBLIC_APP_URL: ORIGIN,
+  // Deterministic admin for the management/security specs. SMTP, Google, and
+  // Turnstile stay unset so the specs can verify those features are hidden.
+  ADMIN_EMAILS: process.env.ADMIN_EMAILS ?? "admin@e2e.test",
 };
 
 function removeDatabase() {

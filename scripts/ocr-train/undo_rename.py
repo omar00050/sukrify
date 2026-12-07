@@ -23,7 +23,14 @@ def main() -> int:
     restored = 0
     skipped = 0
     conflicts = 0
+    removed_crops = 0
     for entry in rename_map["entries"]:
+        if entry.get("kind") == "crop":
+            crop = METERS / "photos" / entry["new"]
+            if crop.exists():
+                crop.unlink()
+                removed_crops += 1
+            continue
         original = METERS / "photos" / entry["original"]
         renamed = METERS / "photos" / entry["new"]
         if original.exists() and not renamed.exists():
@@ -39,7 +46,7 @@ def main() -> int:
         else:
             print(f"  ! missing file: {entry['new']}")
             conflicts += 1
-    print(f"restored: {restored}, already restored: {skipped}, conflicts/missing: {conflicts}")
+    print(f"restored: {restored}, already restored: {skipped}, conflicts/missing: {conflicts}, removed crops: {removed_crops}")
     return 0
 
 

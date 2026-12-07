@@ -10,13 +10,15 @@ The task definition lives in `OCR-MODEL-SPEC.md`.
 
 | File | Purpose |
 | --- | --- |
-| `label_photos.py` | Reads each photo with the OpenCode Go model `glm-5.3-flash`, renames it to `value_MM-DD_hh-mmAM.ext`, writes `rename-map.json`, resumable progress and the contact sheet. |
-| `undo_rename.py` | Restores all original photo names from `rename-map.json` (safe to run twice). |
+| `label_photos.py` | Reads each photo with the OpenCode Go model `glm-5.3-flash`, renames it to `value_MM-DD_hh-mmAM.ext`, writes `rename-map.json`, resumable progress and the contact sheet. Asks the model how many meters are visible; multi-meter photos are cropped per meter (one image per meter, named by its own reading) and the original is kept unchanged and excluded from training. |
+| `undo_rename.py` | Restores all original photo names from `rename-map.json` (safe to run twice); deletes generated per-meter crops. |
 | `synthetic.py` | Seeded, deterministic seven-segment cell generator (filled + hollow, wide style and degradation range). |
-| `extract_real.py` | Parses renamed photos, drops near-duplicates, extracts labelled cells (template-guided, works for hollow digits), saves the fixed group split. |
+| `extract_real.py` | Parses renamed photos, drops near-duplicates, extracts labelled cells (template-guided, works for hollow digits), saves the fixed group split, and reports per-folder photo/cell counts. Tries all four rotations per photo, keeps value cells even when date/time cells are missing, and accepts a 0.45-0.5 template score only when the cell count matches, the cells are geometrically plausible and the active model agrees with most label digits. Writes `training-data/meter/extraction-review.html` with the used batch-2 cell crops. |
 | `model.py` | Tiny CNN (about 60k parameters, well under 1 MB). |
 | `train.py` | Trains one run on CPU (synthetic only, or synthetic + oversampled real), early stopping, 25-minute cap, exports ONNX. |
 | `evaluate.py` | Scores both models on the held-out real split, writes metrics and failure galleries. |
+| `compare_versions.py` | Head-to-head of two published models on the same current held-out test set: per digit, full value, confidently-wrong values, per photo folder, filled vs hollow fonts, model size and inference time. |
+| `publish_saved.py` | Re-runs the activation gate for an already-trained ONNX model (no retraining) on the current held-out test set and publishes it to `public/models/` + `models.json` when it passes. |
 | `common.py` | Class order, input size and normalization shared by all scripts. |
 | `import_collected.py` | Imports the app's admin "Export training zip" into `training-data/meter/collected/` and rebuilds collected value cells for training (same group split rules). |
 
@@ -82,6 +84,50 @@ them. Only value cells are extracted from collected crops for now; samples
 without a value or where the labelled value cannot be found are listed in
 `training-data/meter/collected/skipped-extraction.json`.
 
+### Multi-meter photos
+
+`label_photos.py` asks the model for the meter count and one reading per meter
+with an approximate position and bounding box. Photos with two or more meters
+are split into one cropped image per readable meter (saved next to the
+original, in the same subfolder, named with that meter's reading); the original
+stays on disk unchanged and is not a training sample. Photos whose meters
+cannot be separated cleanly (model reports overlap, partial visibility or
+unclear per-meter readings, or the boxes overlap) are excluded and listed under
+`multiMeters` in `rename-map.json`. `extract_real.py` copies that list into the
+dataset summary (`multi_meter`) and reports per-folder photo and cell counts
+(`folders`).
+
+### Manual label overrides
+
+Fix wrong labels without renaming by hand: put the current photo file name in
+`training-data/meter/label-overrides.json` with the corrected fields, then run
+`label_photos.py`. Both `label_photos.py` (rename map) and `extract_real.py`
+(extraction labels) always apply it. Keys may be a relative path or a bare
+file name; a value, date and time pair, or ampm may be set, and fields you
+leave out keep their current label:
+
+```json
+{
+  "batch-2/142_x_x.jpg": {"value": "468", "date": null, "time": null, "ampm": null}
+}
+```
+
+The next rename phase moves the file to the corrected name (old and new names
+are matched through the previous rename map), and extraction uses the new
+value. Files that were already renamed can be corrected the same way.
+
+### Rotated photos
+
+EXIF orientation is applied first. `label_photos.py --relabel-file list.json`
+re-probes only the listed photos at 90/180/270 (use it for `UNREAD_` photos and
+photos whose value was not found); a recovered value is written to the
+progress records with the chosen rotation and gets a proper name. Photos that
+already had a label are only verified against their label and never relabeled.
+Extraction tries all four rotations per photo and keeps the rotation where the
+value template is found with the best score and the cell count matches the
+label; the chosen rotation is stored in `photo-status.json` and the summary
+(`rotations_used`).
+
 ## Data and checkpoints
 
 - Photos: `training-data/meter/photos/` (never committed).
@@ -95,25 +141,34 @@ without a value or where the labelled value cannot be found are listed in
 
 ## Model versions
 
-`train.py --mode synth+real` publishes a semantic version to `public/models/`
-as `digits-v<version>.onnx` (+ labels) and appends it to
-`public/models/models.json` with the training data counts (synthetic, real,
-collected) and held-out accuracy (per digit and full value). The previous files
-stay in place, so rolling back is just editing `"active"` in `models.json`.
+`train.py --mode synth+real` trains two variants by default and keeps the
+better one on the current held-out test set: (a) from scratch, (b) fine-tuned
+from the active model's published ONNX weights with a lower learning rate
+(`--variant scratch|finetune` limits it to one, `--init-from PATH` picks
+explicit weights). The published files are only written after the activation
+gate passes.
 
 **Activation gate:** the new model only becomes active when it is at least as
 good as the current active model on the **same current held-out test set**
 (both models are re-evaluated because the test set grows with new photos). The
-gate requires full-value accuracy not lower, and **zero confidently wrong full
-values** that agreement could accept (every value digit at or above the app's
-agreement threshold, 0.97). Otherwise the files and the manifest entry are
-written but `"active"` stays unchanged, and the script prints both scores.
-Each manifest entry stores the head-to-head numbers (new vs previous) and the
-test-set size. Use `--force-activate` to activate anyway.
+gate requires full-value accuracy not lower than the active model **and no more
+confidently wrong full values** than the active model (a confidently wrong
+value is one where every value digit is at or above the app's agreement
+threshold, 0.97, yet the reading is wrong). A model that fails the gate stays in
+`scripts/ocr-train/output/rejected-v<version>/` (model, labels, metrics,
+comparison) and is **not** added to `public/models/` or `models.json`; the
+script prints both scores. Use `--force-activate` to activate anyway.
+
+`public/models/` keeps at most two versions: the active one and the previous
+active one for rollback (older versions are pruned automatically, files and
+manifest entries). Rolling back is just editing `"active"` in `models.json`.
+Each manifest entry stores the training data counts, the held-out accuracy and
+the head-to-head numbers (new vs previous) with the test-set size.
 
 ```bash
 python scripts/ocr-train/train.py --mode synth+real                 # bumps patch of active
 python scripts/ocr-train/train.py --mode synth+real --version 1.1.0 # explicit version
+python scripts/ocr-train/train.py --mode synth+real --variant finetune
 python scripts/ocr-train/train.py --mode synth+real --force-activate
 ```
 
